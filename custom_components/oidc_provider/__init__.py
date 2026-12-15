@@ -26,15 +26,20 @@ from .client_manager import (
 from .const import (
     CONF_ALLOW_CLIENT_METADATA_DOCUMENTS,
     CONF_ALLOW_DYNAMIC_REGISTRATION,
+    CONF_EMAIL_VERIFIED_MAPPED_USERS,
     CONF_REQUIRE_PKCE,
+    CONF_USER_EMAIL_MAP,
     DEFAULT_ALLOW_CLIENT_METADATA_DOCUMENTS,
     DEFAULT_ALLOW_DYNAMIC_REGISTRATION,
+    DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
     DEFAULT_REQUIRE_PKCE,
+    DEFAULT_USER_EMAIL_MAP,
     DOMAIN,
     PANEL_URL_PATH,
     STORAGE_KEY_TOKENS,
 )
 from .http import (
+    _parse_user_email_map,
     async_rotate_signing_key,
     client_sessions,
     remove_client,
@@ -158,6 +163,17 @@ def _apply_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
     hass.data[DOMAIN][CONF_ALLOW_CLIENT_METADATA_DOCUMENTS] = entry.options.get(
         CONF_ALLOW_CLIENT_METADATA_DOCUMENTS, DEFAULT_ALLOW_CLIENT_METADATA_DOCUMENTS
+    )
+    raw_email_map = entry.options.get(CONF_USER_EMAIL_MAP, DEFAULT_USER_EMAIL_MAP)
+    try:
+        hass.data[DOMAIN][CONF_USER_EMAIL_MAP] = _parse_user_email_map(raw_email_map)
+    except ValueError as err:
+        _LOGGER.warning("Ignoring invalid %s option: %s", CONF_USER_EMAIL_MAP, err)
+        hass.data[DOMAIN][CONF_USER_EMAIL_MAP] = {}
+    hass.data[DOMAIN][CONF_EMAIL_VERIFIED_MAPPED_USERS] = bool(
+        entry.options.get(
+            CONF_EMAIL_VERIFIED_MAPPED_USERS, DEFAULT_EMAIL_VERIFIED_MAPPED_USERS
+        )
     )
 
 

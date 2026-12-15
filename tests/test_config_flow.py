@@ -220,3 +220,17 @@ class TestOIDCProviderOptionsFlow:
 
         assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
         assert result["data"] == {"require_pkce": True, CONF_ALLOW_DYNAMIC_REGISTRATION: False}
+
+    async def test_init_step_validates_user_email_map(self):
+        """Invalid user_email_map shows form error; valid mapping saves cleanly."""
+        from custom_components.oidc_provider.const import CONF_USER_EMAIL_MAP
+
+        flow = _options_flow({})
+        bad = await flow.async_step_init(user_input={CONF_USER_EMAIL_MAP: "not_an_email"})
+        assert bad["type"] == data_entry_flow.FlowResultType.FORM
+        assert bad["errors"][CONF_USER_EMAIL_MAP] == "invalid_user_email_map"
+
+        good = await flow.async_step_init(
+            user_input={CONF_USER_EMAIL_MAP: "fabian=fabian@example.com"}
+        )
+        assert good["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY

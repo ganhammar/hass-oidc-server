@@ -409,6 +409,38 @@ async def test_id_token_excludes_claims_when_scopes_absent():
         assert absent not in claims
 
 
+@pytest.mark.asyncio
+async def test_id_token_uses_user_email_map_when_configured():
+    private_key, public_pem = _make_keys()
+    verifier, challenge = _pkce_pair()
+    user = _make_user(name="Fabian Seitz", username="fabian")
+
+    hass = _build_token_hass(
+        private_key,
+        user=user,
+        auth_code_data={
+            "client_id": "test_client",
+            "redirect_uri": "https://example.com/callback",
+            "user_id": "user123",
+            "scope": "openid email",
+            "nonce": None,
+            "auth_time": int(time.time()),
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "expires_at": time.time() + 600,
+        },
+    )
+    hass.data["oidc_provider"]["user_email_map"] = {"fabian": "fabian@example.com"}
+    hass.data["oidc_provider"]["email_verified_mapped_users"] = True
+
+    response = await OIDCTokenView().post(_post_authorization_code(hass, code_verifier=verifier))
+    body = json.loads(response.body.decode("utf-8"))
+    claims = _decode_id_token(body["id_token"], public_pem)
+
+    assert claims["email"] == "fabian@example.com"
+    assert claims["email_verified"] is True
+
+
 # ---------------------------------------------------------------------------
 # Refresh-token grant re-issues an id_token
 # ---------------------------------------------------------------------------

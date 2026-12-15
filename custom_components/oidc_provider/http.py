@@ -42,10 +42,14 @@ from .const import (
     CODE_CHALLENGE_METHOD_S256,
     CONF_ALLOW_CLIENT_METADATA_DOCUMENTS,
     CONF_ALLOW_DYNAMIC_REGISTRATION,
+    CONF_EMAIL_VERIFIED_MAPPED_USERS,
     CONF_REQUIRE_PKCE,
+    CONF_USER_EMAIL_MAP,
     DEFAULT_ALLOW_CLIENT_METADATA_DOCUMENTS,
     DEFAULT_ALLOW_DYNAMIC_REGISTRATION,
+    DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
     DEFAULT_REQUIRE_PKCE,
+    DEFAULT_USER_EMAIL_MAP,
     DOMAIN,
     GRANT_TYPE_AUTHORIZATION_CODE,
     GRANT_TYPE_REFRESH_TOKEN,
@@ -754,14 +758,82 @@ def _looks_like_email(value: str) -> bool:
     return bool(local) and "." in domain
 
 
-def _email_claims(user: Any) -> dict:
+def _parse_user_email_map(raw: Any) -> dict[str, str]:
+    """Parse an optional user->email mapping from dict, JSON, or key=email lines."""
+    if raw is None or raw == "":
+        return {}
+    mapping: dict[str, str] = {}
+    if isinstance(raw, dict):
+        items = raw.items()
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return {}
+        if text.startswith("{"):
+            parsed = json.loads(text)
+            if not isinstance(parsed, dict):
+                raise ValueError("user_email_map JSON must be an object")
+            items = parsed.items()
+        else:
+            pairs: list[tuple[str, str]] = []
+            for chunk in re.split(r"[\r\n,;]+", text):
+                entry = chunk.strip()
+                if not entry:
+                    continue
+                if "=" in entry:
+                    k, v = entry.split("=", 1)
+                elif ":" in entry:
+                    k, v = entry.split(":", 1)
+                else:
+                    raise ValueError(f"Invalid mapping entry: {entry!r}")
+                pairs.append((k, v))
+            items = pairs
+    else:
+        raise ValueError("user_email_map must be a string or mapping")
+
+    for k, v in items:
+        key = str(k).strip().lower()
+        email = str(v).strip()
+        if not key or not _looks_like_email(email):
+            raise ValueError(f"Invalid user_email_map entry: {k!r} -> {v!r}")
+        mapping[key] = email
+    return mapping
+
+
+def _email_claims(
+    user: Any,
+    *,
+    user_email_map: dict[str, str] | None = None,
+    email_verified_mapped: bool = False,
+) -> dict:
     """The email claims for a user, empty when Home Assistant knows no email for them.
 
-    A username that looks like an email address goes without ``email_verified``:
-    only an administrator sets usernames, but nobody checked the address, and a
-    client can then decide for itself. Failing that, a name that looks like one
-    goes as unverified, since the person sets their own name.
+    An explicit ``user_email_map`` entry (matched by user ID, Home Assistant
+    username, or display name) takes precedence. Otherwise, a username that
+    looks like an email address goes without ``email_verified``: only an
+    administrator sets usernames, but nobody checked the address, and a client
+    can then decide for itself. Failing that, a name that looks like one goes
+    as unverified, since the person sets their own name.
     """
+    if user_email_map:
+        candidates: list[str] = []
+        if getattr(user, "id", None):
+            candidates.append(str(user.id).strip().lower())
+        for credential in getattr(user, "credentials", []):
+            if credential.auth_provider_type == "homeassistant":
+                uname = str(credential.data.get("username", "") or "").strip().lower()
+                if uname:
+                    candidates.append(uname)
+        if getattr(user, "name", None):
+            candidates.append(str(user.name).strip().lower())
+        for candidate in candidates:
+            mapped = user_email_map.get(candidate)
+            if mapped and _looks_like_email(mapped):
+                claim: dict[str, Any] = {"email": mapped}
+                if email_verified_mapped:
+                    claim["email_verified"] = True
+                return claim
+
     for credential in getattr(user, "credentials", []):
         username = credential.data.get("username", "")
         if credential.auth_provider_type == "homeassistant" and _looks_like_email(username):
@@ -2113,7 +2185,18 @@ class OIDCTokenView(HomeAssistantView):
             payload["name"] = user.name
 
         if user and SCOPE_EMAIL in requested_scopes:
-            payload.update(_email_claims(user))
+            payload.update(
+                _email_claims(
+                    user,
+                    user_email_map=hass.data[DOMAIN].get(CONF_USER_EMAIL_MAP),
+                    email_verified_mapped=bool(
+                        hass.data[DOMAIN].get(
+                            CONF_EMAIL_VERIFIED_MAPPED_USERS,
+                            DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
+                        )
+                    ),
+                )
+            )
 
         if user and SCOPE_GROUPS in requested_scopes:
             payload["groups"] = _resolve_user_groups(user)
@@ -2182,7 +2265,18 @@ class OIDCUserInfoView(HomeAssistantView):
                 userinfo["name"] = user.name
 
             if SCOPE_EMAIL in requested_scopes:
-                userinfo.update(_email_claims(user))
+                userinfo.update(
+                    _email_claims(
+                        user,
+                        user_email_map=hass.data[DOMAIN].get(CONF_USER_EMAIL_MAP),
+                        email_verified_mapped=bool(
+                            hass.data[DOMAIN].get(
+                                CONF_EMAIL_VERIFIED_MAPPED_USERS,
+                                DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
+                            )
+                        ),
+                    )
+                )
 
             if SCOPE_GROUPS in requested_scopes:
                 userinfo["groups"] = _resolve_user_groups(user)

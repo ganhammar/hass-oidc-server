@@ -74,6 +74,12 @@ RATE_LIMIT_PENALTY = 60  # Lockout period in seconds after max attempts
 DEFAULT_REQUIRE_PKCE = True  # Default to required for security (OAuth 2.1 compliance)
 CONF_REQUIRE_PKCE = "require_pkce"
 
+# Optional user-to-email mapping for HA accounts whose username/name is not an email
+CONF_USER_EMAIL_MAP = "user_email_map"
+DEFAULT_USER_EMAIL_MAP = ""
+CONF_EMAIL_VERIFIED_MAPPED_USERS = "email_verified_mapped_users"
+DEFAULT_EMAIL_VERIFIED_MAPPED_USERS = False
+
 # Dynamic client registration (RFC 7591). Off for new installs because anyone
 # who can reach /oidc/register can create a client while it is on.
 DEFAULT_ALLOW_DYNAMIC_REGISTRATION = False
