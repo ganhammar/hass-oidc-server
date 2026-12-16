@@ -45,6 +45,17 @@ from .resources import async_setup_resources
 _LOGGER = logging.getLogger(__name__)
 
 
+def _resolve_issuer_url(hass: HomeAssistant) -> str:
+    """Resolve the Home Assistant OIDC issuer URL (base_url + /oidc)."""
+    try:
+        from homeassistant.helpers.network import NoURLAvailableError, get_url
+
+        base = get_url(hass, allow_internal=True, prefer_external=True).rstrip("/")
+        return f"{base}/oidc" if base else ""
+    except (ImportError, NoURLAvailableError):
+        return ""
+
+
 def _admin_only(hass: HomeAssistant, handler):
     """Wrap a service handler so only administrators can call it.
 
@@ -285,12 +296,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 redirect_uris,
             )
             if call.return_response:
+                issuer_url = _resolve_issuer_url(hass)
                 return {
                     "client_id": client_id,
                     "client_secret": client_secret,
                     "client_name": client_info["client_name"],
                     "redirect_uris": redirect_uris,
                     "consent_required": consent_required,
+                    "issuer_url": issuer_url,
                 }
 
             # Create persistent notification with credentials
@@ -432,7 +445,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     "notification_id": "oidc_list_clients",
                 },
             )
-            return {"clients": []} if call.return_response else None
+            if call.return_response:
+                return {
+                    "clients": [],
+                    "issuer_url": _resolve_issuer_url(hass),
+                }
+            return None
 
         message_parts = ["**Registered OIDC Clients:**\n"] if clients else []
         for client_id, client_data in clients.items():
@@ -466,7 +484,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             },
         )
         _LOGGER.info("Listed %d OIDC clients", len(listing))
-        return {"clients": listing} if call.return_response else None
+        if call.return_response:
+            return {"clients": listing, "issuer_url": _resolve_issuer_url(hass)}
+        return None
 
     async def handle_rotate_signing_key(call):
         """Handle rotate_signing_key service."""
