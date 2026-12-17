@@ -6,7 +6,7 @@ Administrators register, edit and revoke clients on a page inside Home Assistant
 
 ## The Clients page
 
-Open Settings > Devices & services > OIDC Provider > Configure and follow the **Manage clients** link, or go to `https://your-home-assistant/oidc_login?tab=clients`. The page has no entry in the sidebar.
+Open Settings > Devices & services > OIDC Provider and open its Web UI (or go to `https://your-home-assistant/oidc_login?tab=clients`). The page has no entry in the sidebar.
 
 The **Clients** tab is shown to administrators only, next to their own [Connected applications](consent.md#connected-applications). Other users who open the address see only their Connected applications.
 

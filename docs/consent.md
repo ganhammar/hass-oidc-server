@@ -43,7 +43,7 @@ Integration authors: see [Describing a resource to the OIDC Provider](resource-d
 Each person can see the applications signed in with their Home Assistant account on the **Connected applications** page, with when each signed in and was last used, change what each may do, and sign any of them out. Each sign-in is listed on its own, so an application you signed in to twice is listed twice. The page has no entry in the sidebar. You find it:
 
 - at `/oidc_login` on your Home Assistant address, such as `https://your-home-assistant/oidc_login`;
-- through the **Connected applications** link in the integration's Configure dialog, under Settings > Devices & services > OIDC Provider > Configure, which only administrators can open;
+- through the OIDC Provider Web UI under Settings > Devices & services > OIDC Provider;
 - by name on the consent screen of an application that signs in for an integration that [describes its access](#choosing-what-an-application-may-do).
 
 For an application that was given a choice of access, the list shows what was chosen: the level's name, or Custom with how it differs from the closest level.

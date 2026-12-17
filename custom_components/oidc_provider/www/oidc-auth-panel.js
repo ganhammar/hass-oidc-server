@@ -663,27 +663,149 @@ const STYLES = `
     white-space: nowrap;
   }
   .oidc-content.oidc-wide {
-    max-width: 600px;
+    max-width: 880px;
+  }
+  .oidc-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    margin: -32px 0 24px;
+    background: var(--app-header-background-color, var(--ha-card-background, var(--card-background-color, #fff)));
+    color: var(--app-header-text-color, var(--primary-text-color));
+    border-bottom: 1px solid var(--divider-color, #e0e0e0);
+  }
+  .oidc-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oidc-topbar-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oidc-icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .oidc-icon-btn:hover {
+    background: rgba(127, 127, 127, 0.14);
   }
   .oidc-tabs {
     display: flex;
-    gap: 8px;
+    gap: 6px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--secondary-background-color, rgba(127, 127, 127, 0.1));
+    border: 1px solid var(--divider-color, #e0e0e0);
     margin-bottom: 16px;
+    flex-wrap: wrap;
   }
   .oidc-tabs button {
-    flex: 1;
-    padding: 10px 8px;
+    flex: 1 1 auto;
+    padding: 8px 12px;
     border: 0;
-    border-bottom: 2px solid transparent;
+    border-radius: 8px;
     background: none;
     color: var(--secondary-text-color, #727272);
     font: inherit;
     font-size: var(--ha-font-size-m, 14px);
+    font-weight: 500;
     cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
   }
   .oidc-tabs button[aria-current="page"] {
+    background: var(--ha-card-background, var(--card-background-color, #fff));
     color: var(--primary-color, #03a9f4);
-    border-bottom-color: var(--primary-color, #03a9f4);
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  }
+  .oidc-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 12px 0 4px;
+  }
+  .oidc-search {
+    flex: 1 1 200px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--divider-color, #e0e0e0);
+    background: var(--secondary-background-color, transparent);
+    color: var(--primary-text-color);
+    font: inherit;
+    font-size: 14px;
+  }
+  .oidc-filter-chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .oidc-chip {
+    border: 1px solid var(--divider-color, #e0e0e0);
+    background: transparent;
+    color: var(--secondary-text-color, #727272);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .oidc-chip[aria-pressed="true"] {
+    background: var(--primary-color, #03a9f4);
+    color: var(--text-primary-color, #fff);
+    border-color: transparent;
+  }
+  .oidc-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(127, 127, 127, 0.14);
+    color: var(--primary-text-color);
+  }
+  .oidc-badge.ok {
+    background: rgba(16, 185, 129, 0.15);
+    color: var(--success-color, #10b981);
+  }
+  .oidc-badge.warn {
+    background: rgba(245, 158, 11, 0.15);
+    color: var(--warning-color, #f59e0b);
+  }
+  .oidc-endpoint-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-top: 1px solid var(--divider-color, #e0e0e0);
+    flex-wrap: wrap;
+  }
+  .oidc-endpoint-row code {
+    font-family: var(--ha-font-family-code, monospace);
+    font-size: 13px;
+    overflow-wrap: anywhere;
   }
   .oidc-client dl {
     margin: 8px 0 0;
@@ -1059,8 +1181,10 @@ class OidcLoginPanel extends HTMLElement {
   // applications and, for administrators, the Clients tab.
   async _renderHome(notice = '') {
     this._home = true;
-    const wantsClients = new URLSearchParams(window.location.search).get('tab') === 'clients';
-    await this._showTab(wantsClients && this._isAdmin() ? 'clients' : 'sessions', notice);
+    const rawTab = new URLSearchParams(window.location.search).get('tab');
+    const initial =
+      (rawTab === 'clients' || rawTab === 'endpoints') && this._isAdmin() ? rawTab : 'sessions';
+    await this._showTab(initial, notice);
   }
 
   _isAdmin() {
@@ -1073,12 +1197,14 @@ class OidcLoginPanel extends HTMLElement {
     try {
       if (tab === 'clients') {
         await this._renderClients(notice, 'info');
+      } else if (tab === 'endpoints') {
+        await this._renderEndpoints(notice, 'info');
       } else {
         await this._renderSessions(notice);
       }
     } catch (error) {
       if (this._tab === tab) {
-        this._renderError(error, tab === 'clients' ? CLIENTS_ERROR_HINT : 'panel.sessions_error_hint');
+        this._renderError(error, tab === 'sessions' ? 'panel.sessions_error_hint' : CLIENTS_ERROR_HINT);
       }
     }
   }
@@ -1093,8 +1219,8 @@ class OidcLoginPanel extends HTMLElement {
 
   _selectTab(tab) {
     const url = new URL(window.location.href);
-    if (tab === 'clients') {
-      url.searchParams.set('tab', 'clients');
+    if (tab === 'clients' || tab === 'endpoints') {
+      url.searchParams.set('tab', tab);
     } else {
       url.searchParams.delete('tab');
     }
@@ -1108,7 +1234,7 @@ class OidcLoginPanel extends HTMLElement {
     }
     const tab = (id, label) =>
       `<button type="button" data-tab="${id}"${this._tab === id ? ' aria-current="page"' : ''}>${label}</button>`;
-    return `<nav class="oidc-tabs" aria-label="Sections">${tab('sessions', this._t('sessions.heading'))}${tab('clients', 'Clients')}</nav>`;
+    return `<nav class="oidc-tabs" aria-label="Sections">${tab('sessions', this._t('sessions.heading'))}${tab('clients', 'Clients')}${tab('endpoints', 'Endpoints & Security')}</nav>`;
   }
 
   _language() {
@@ -1944,12 +2070,29 @@ class OidcLoginPanel extends HTMLElement {
   }
 
   async _renderClients(notice = '', noticeType = 'success') {
-    const { clients } = await this._fetchJson(CLIENTS_URL);
+    const { clients, overview } = await this._fetchJson(CLIENTS_URL);
     if (this._tab !== 'clients') {
       return;
     }
     this._clients = clients;
-    const items = clients.map((client, index) => {
+    this._overview = overview || this._overview;
+    const query = (this._clientQuery || '').trim().toLowerCase();
+    const kind = this._clientKind || 'all';
+    const visible = clients.filter((client) => {
+      if (kind !== 'all' && client.registration !== kind) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        (client.client_name || '').toLowerCase().includes(query) ||
+        (client.client_id || '').toLowerCase().includes(query) ||
+        (client.client_host || '').toLowerCase().includes(query)
+      );
+    });
+    const items = visible.map((client) => {
+      const index = clients.indexOf(client);
       const stored = client.registration !== 'metadata_document';
       const host = client.client_host ? ` from <bdi>${escapeHtml(client.client_host)}</bdi>` : '';
       const settings = stored
@@ -1962,14 +2105,20 @@ class OidcLoginPanel extends HTMLElement {
         : '';
       return `
         <div class="oidc-session oidc-client">
-          <b><bdi>${escapeHtml(client.client_name)}</bdi></b>${host}
-          <div class="oidc-session-meta">${escapeHtml(CLIENT_KINDS[client.registration] || client.registration)}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <b><bdi>${escapeHtml(client.client_name)}</bdi></b>${host}
+              <div class="oidc-session-meta">${escapeHtml(CLIENT_KINDS[client.registration] || client.registration)}</div>
+            </div>
+            <span class="oidc-badge${client.active_sessions > 0 ? ' ok' : ''}">${escapeHtml(client.active_sessions)} active</span>
+          </div>
           <dl>
             <dt>Client ID</dt>
-            <dd><code><bdi>${escapeHtml(client.client_id)}</bdi></code></dd>
+            <dd style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <code><bdi>${escapeHtml(client.client_id)}</bdi></code>
+              <ha-button appearance="plain" size="small" data-copy-id="${escapeHtml(client.client_id)}">Copy</ha-button>
+            </dd>
             ${settings}
-            <dt>Active sessions</dt>
-            <dd>${escapeHtml(client.active_sessions)}</dd>
           </dl>
           <div class="oidc-row">
             ${stored ? `<ha-button appearance="plain" data-edit="${index}">Edit</ha-button>` : ''}
@@ -1979,25 +2128,126 @@ class OidcLoginPanel extends HTMLElement {
       `;
     });
 
+    const chip = (id, label) =>
+      `<button type="button" class="oidc-chip" data-kind="${id}" aria-pressed="${kind === id ? 'true' : 'false'}">${label}</button>`;
+
     this._renderCard(
       `
-        <h1 tabindex="-1">Clients</h1>
-        <p>The applications that can sign users in through this Home Assistant. A client you register gets a client ID and a secret to configure in the application.</p>
-        <div class="action">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <h1 tabindex="-1" style="margin:0">Clients</h1>
           <ha-button id="oidc-register">Register a client</ha-button>
         </div>
-        ${items.length ? items.join('') : '<p>No clients are registered.</p>'}
+        <p>The applications that can sign users in through this Home Assistant. A client you register gets a client ID and a secret to configure in the application.</p>
+        <div class="oidc-toolbar">
+          <input type="search" id="oidc-client-search" class="oidc-search" placeholder="Filter clients by name, ID, or host..." value="${escapeHtml(this._clientQuery || '')}">
+          <div class="oidc-filter-chips">
+            ${chip('all', `All (${clients.length})`)}
+            ${chip('registered', 'Registered')}
+            ${chip('dynamic', 'Dynamic')}
+            ${chip('metadata_document', 'Metadata')}
+          </div>
+        </div>
+        ${items.length ? items.join('') : '<p>No clients match the current filter.</p>'}
       `,
       notice ? `<ha-alert alert-type="${noticeType}">${escapeHtml(notice)}</ha-alert>` : '',
       true
     );
 
     this.querySelector('#oidc-register').addEventListener('click', () => this._renderClientForm());
+    const searchEl = this.querySelector('#oidc-client-search');
+    if (searchEl) {
+      searchEl.addEventListener('input', (e) => {
+        this._clientQuery = e.target.value;
+        this._renderClients();
+      });
+    }
+    for (const c of this.querySelectorAll('.oidc-chip')) {
+      c.addEventListener('click', () => {
+        this._clientKind = c.dataset.kind;
+        this._renderClients();
+      });
+    }
+    for (const btn of this.querySelectorAll('ha-button[data-copy-id]')) {
+      btn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(btn.dataset.copyId || '');
+        btn.textContent = 'Copied';
+      });
+    }
     for (const button of this.querySelectorAll('ha-button[data-edit]')) {
       button.addEventListener('click', () => this._renderClientForm(this._clients[button.dataset.edit]));
     }
     for (const button of this.querySelectorAll('ha-button[data-revoke]')) {
       button.addEventListener('click', () => this._renderRevoke(this._clients[button.dataset.revoke]));
+    }
+  }
+
+  async _renderEndpoints(notice = '', noticeType = 'success') {
+    const { overview } = await this._fetchJson(CLIENTS_URL);
+    if (this._tab !== 'endpoints') {
+      return;
+    }
+    this._overview = overview || {};
+    const o = this._overview;
+    const rows = [
+      ['Issuer URL', o.issuer],
+      ['Discovery Document', o.discovery_url],
+      ['Authorization Endpoint', o.authorization_endpoint],
+      ['Token Endpoint', o.token_endpoint],
+      ['UserInfo Endpoint', o.userinfo_endpoint],
+      ['JWKS URI', o.jwks_uri],
+      ['Dynamic Registration', o.registration_endpoint],
+    ].filter((r) => Boolean(r[1]));
+
+    const badge = (on, label) =>
+      `<span class="oidc-badge ${on ? 'ok' : 'warn'}">${escapeHtml(label)}: ${on ? 'Enabled' : 'Disabled'}</span>`;
+
+    this._renderCard(
+      `
+        <h1 tabindex="-1">Endpoints & Security</h1>
+        <p>OpenID Connect discovery URLs and active provider security policies for this Home Assistant instance.</p>
+        <div class="oidc-row" style="margin-bottom:14px">
+          ${badge(o.require_pkce !== false, 'PKCE (S256)')}
+          ${badge(Boolean(o.allow_client_metadata_documents), 'Metadata Documents')}
+          ${badge(Boolean(o.allow_dynamic_registration), 'Dynamic Registration')}
+        </div>
+        ${rows
+          .map(
+            ([label, val]) => `
+              <div class="oidc-endpoint-row">
+                <div style="min-width:0;flex:1 1 260px">
+                  <div class="oidc-session-meta" style="font-size:12px">${escapeHtml(label)}</div>
+                  <code>${escapeHtml(val)}</code>
+                </div>
+                <ha-button appearance="plain" size="small" data-copy-ep="${escapeHtml(val)}">Copy</ha-button>
+              </div>
+            `
+          )
+          .join('')}
+        <div class="oidc-row" style="margin-top:16px">
+          <ha-button id="oidc-rotate-key" appearance="plain" variant="danger">Rotate Signing Key</ha-button>
+        </div>
+      `,
+      notice ? `<ha-alert alert-type="${noticeType}">${escapeHtml(notice)}</ha-alert>` : '',
+      true
+    );
+
+    for (const btn of this.querySelectorAll('ha-button[data-copy-ep]')) {
+      btn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(btn.dataset.copyEp || '');
+        btn.textContent = 'Copied';
+      });
+    }
+    const rotBtn = this.querySelector('#oidc-rotate-key');
+    if (rotBtn && this._hass?.callService) {
+      rotBtn.addEventListener('click', async () => {
+        rotBtn.disabled = true;
+        try {
+          await this._hass.callService('oidc_provider', 'rotate_signing_key', { keep_previous_key: true });
+          await this._renderEndpoints('Signing key rotated (previous key retained for active tokens).', 'success');
+        } catch (err) {
+          this._renderError(err, CLIENTS_ERROR_HINT);
+        }
+      });
     }
   }
 
@@ -2264,19 +2514,46 @@ class OidcLoginPanel extends HTMLElement {
   }
 
   _renderCard(cardHtml, beforeCardHtml = '', wide = false) {
+    const topbar = this._home
+      ? `
+        <header class="oidc-topbar">
+          <div class="oidc-topbar-left">
+            <button type="button" class="oidc-icon-btn" id="oidc-ha-menu" aria-label="Toggle sidebar">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+            </button>
+            <button type="button" class="oidc-icon-btn" id="oidc-ha-back" aria-label="Back to Home Assistant">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+            </button>
+            <h2 class="oidc-topbar-title">OIDC Provider</h2>
+          </div>
+        </header>
+      `
+      : '';
     this.innerHTML = `
       <style>${STYLES}</style>
       <div class="oidc-page">
+        ${topbar}
         <div class="oidc-content${wide ? ' oidc-wide' : ''}">
-          <div class="oidc-header">
-            <img src="/static/icons/favicon-192x192.png" alt="Home Assistant">
-          </div>
+          ${this._home ? '' : '<div class="oidc-header"><img src="/static/icons/favicon-192x192.png" alt="Home Assistant"></div>'}
           ${this._tabsHtml()}
           ${beforeCardHtml}
           <div class="card-content">${cardHtml}</div>
         </div>
       </div>
     `;
+    const menuBtn = this.querySelector('#oidc-ha-menu');
+    if (menuBtn) {
+      menuBtn.addEventListener('click', () => {
+        this.dispatchEvent(new CustomEvent('hass-toggle-menu', { bubbles: true, composed: true }));
+      });
+    }
+    const backBtn = this.querySelector('#oidc-ha-back');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => {
+        if (window.history.length > 1) window.history.back();
+        else window.location.assign('/config/integrations/integration/oidc_provider');
+      });
+    }
     for (const button of this.querySelectorAll('.oidc-tabs button')) {
       button.addEventListener('click', () => this._selectTab(button.dataset.tab));
     }

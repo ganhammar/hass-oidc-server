@@ -2771,10 +2771,38 @@ class OIDCClientsView(HomeAssistantView):
         return body
 
     async def get(self, request: web.Request) -> web.Response:
-        """List every client with its settings and session count."""
+        """List every client with its settings, session count, and OIDC overview."""
         if (refusal := self._refusal(request)) is not None:
             return refusal
-        return _client_response({"clients": managed_clients(request.app["hass"])})
+        hass = request.app["hass"]
+        issuer = get_issuer_from_request(request)
+        domain_data = hass.data.get(DOMAIN, {})
+        return _client_response(
+            {
+                "clients": managed_clients(hass),
+                "overview": {
+                    "issuer": f"{issuer}/oidc",
+                    "discovery_url": f"{issuer}/oidc/.well-known/openid-configuration",
+                    "authorization_endpoint": f"{issuer}/oidc/authorize",
+                    "token_endpoint": f"{issuer}/oidc/token",
+                    "userinfo_endpoint": f"{issuer}/oidc/userinfo",
+                    "jwks_uri": f"{issuer}/oidc/jwks",
+                    "registration_endpoint": f"{issuer}/oidc/register",
+                    "require_pkce": bool(domain_data.get(CONF_REQUIRE_PKCE, DEFAULT_REQUIRE_PKCE)),
+                    "allow_dynamic_registration": bool(
+                        domain_data.get(
+                            CONF_ALLOW_DYNAMIC_REGISTRATION, DEFAULT_ALLOW_DYNAMIC_REGISTRATION
+                        )
+                    ),
+                    "allow_client_metadata_documents": bool(
+                        domain_data.get(
+                            CONF_ALLOW_CLIENT_METADATA_DOCUMENTS,
+                            DEFAULT_ALLOW_CLIENT_METADATA_DOCUMENTS,
+                        )
+                    ),
+                },
+            }
+        )
 
     async def post(self, request: web.Request) -> web.Response:
         """Register a client. The response is the only place its secret appears."""

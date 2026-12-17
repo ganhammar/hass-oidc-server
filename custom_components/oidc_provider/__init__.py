@@ -1,14 +1,13 @@
 """OIDC Provider integration for Home Assistant."""
 
+import inspect
 import logging
 import re
 import time
 
 import voluptuous as vol
-from homeassistant.components.frontend import (
-    async_register_built_in_panel,
-    async_remove_panel,
-)
+from homeassistant.components import panel_custom
+from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
@@ -210,23 +209,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ]
     )
 
-    # Register frontend panel for OIDC auth flow (hidden from sidebar)
+    # Register frontend panel as native HA integration Web UI (hidden from sidebar,
+    # accessible via Settings -> Devices & Services and direct OAuth redirects).
     cache_buster = int(time.time())
-    async_register_built_in_panel(
-        hass,
-        component_name="custom",
-        sidebar_title=None,  # Hidden from sidebar
-        sidebar_icon=None,
-        frontend_url_path=PANEL_URL_PATH,
-        config={
-            "_panel_custom": {
-                "name": "oidc-auth-panel",
-                "embed_iframe": False,
-                "js_url": f"/oidc_provider/oidc-auth-panel.js?v={cache_buster}",
-            }
-        },
-        require_admin=False,
-    )
+    panel_kwargs = {
+        "frontend_url_path": PANEL_URL_PATH,
+        "webcomponent_name": "oidc-auth-panel",
+        "js_url": f"/oidc_provider/oidc-auth-panel.js?v={cache_buster}",
+        "embed_iframe": False,
+        "require_admin": False,
+        "config_panel_domain": DOMAIN,
+        "handle_safe_area": True,
+    }
+    try:
+        sig = inspect.signature(panel_custom.async_register_panel)
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            panel_kwargs = {k: v for k, v in panel_kwargs.items() if k in sig.parameters}
+    except (TypeError, ValueError):
+        pass
+    await panel_custom.async_register_panel(hass, **panel_kwargs)
 
     # Register services
     async def handle_register_client(call):
