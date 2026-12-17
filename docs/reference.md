@@ -99,7 +99,7 @@ The OpenID Connect discovery document and the two copies of the authorization se
 | `scopes_supported` | All | `openid`, `profile`, `email`, `groups`, and every scope an integration describes |
 | `token_endpoint_auth_methods_supported` | All | `client_secret_post`, `client_secret_basic`, and `none` while client metadata documents or dynamic client registration are on |
 | `client_id_metadata_document_supported` | All, while client metadata documents are on | `true` |
-| `claims_supported` | OpenID Connect discovery | `sub`, `name`, `email`, `email_verified`, `groups`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `at_hash` |
+| `claims_supported` | OpenID Connect discovery | `sub`, `name`, `preferred_username`, `email`, `email_verified`, `groups`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `at_hash` |
 | `code_challenge_methods_supported` | All | `S256` |
 | `authorization_response_iss_parameter_supported` | All | `true` |
 
@@ -110,7 +110,7 @@ Every address in them is a full URL on the issuer's address.
 | Scope | What it adds |
 |---|---|
 | `openid` | Required. The person's Home Assistant user ID as `sub`, and an ID token |
-| `profile` | `name`: the person's name in Home Assistant |
+| `profile` | `name` (the person's name in Home Assistant) and `preferred_username` (their Home Assistant username, when present) |
 | `email` | `email`, when the person's Home Assistant username looks like an email address, without `email_verified`: only an administrator sets usernames, but nobody checked the address. Failing that, when their name looks like one, `email` and `email_verified: false`, since people set their own name. Home Assistant has no email address of its own for a person |
 | `groups` | `groups`: `owner` for the owner, and `admin`, `user` or `read-only` for the Home Assistant group they are in |
 
