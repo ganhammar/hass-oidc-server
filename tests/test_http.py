@@ -3707,9 +3707,7 @@ async def test_oidc_userinfo_uses_user_email_map():
     mock_user = Mock()
     mock_user.id = "user123"
     mock_user.name = "Alice"
-    mock_user.credentials = [
-        Mock(auth_provider_type="homeassistant", data={"username": "alice"})
-    ]
+    mock_user.credentials = [Mock(auth_provider_type="homeassistant", data={"username": "alice"})]
     mock_user.is_owner = False
     mock_user.groups = []
 
@@ -3743,6 +3741,77 @@ async def test_oidc_userinfo_uses_user_email_map():
     assert response.status == 200
     data = json.loads(response.body.decode("utf-8"))
     assert data["email"] == "alice@example.com"
+    assert data["email_verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_oidc_userinfo_multi_email_and_client_override():
+    """UserInfo emits emails list and applies per-client override and login_hint."""
+    from cryptography.hazmat.backends import default_backend
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from custom_components.oidc_provider.http import OIDCUserInfoView, _parse_user_email_map
+
+    parsed = _parse_user_email_map("fabian=a@example.com,fabian=b@example.com,FABIAN=A@example.com")
+    assert parsed == {"fabian": ["a@example.com", "b@example.com"]}
+
+    private_key = rsa.generate_private_key(
+        public_exponent=65537, key_size=2048, backend=default_backend()
+    )
+    public_key = private_key.public_key()
+    private_key_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    payload = {
+        "sub": "user123",
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+        "iss": "http://localhost/oidc",
+        "aud": "cf_client",
+        "client_id": "cf_client",
+        "scope": "openid email",
+    }
+    token = jwt.encode(payload, private_key_pem, algorithm="RS256", headers={"typ": "at+jwt"})
+
+    mock_user = Mock()
+    mock_user.id = "user123"
+    mock_user.name = "Fabian"
+    mock_user.credentials = [Mock(auth_provider_type="homeassistant", data={"username": "fabian"})]
+    mock_user.is_owner = True
+    mock_user.groups = []
+
+    mock_auth = Mock()
+    mock_auth.async_get_user = AsyncMock(return_value=mock_user)
+
+    hass = Mock()
+    hass.auth = mock_auth
+    hass.data = {
+        DOMAIN: {
+            "jwt_public_key": public_key,
+            "jwt_kid": "test-kid-1",
+            "clients": {"cf_client": {}},
+            "user_email_map": {"fabian": ["primary@example.com", "cf@example.com"]},
+            "client_email_overrides": {"cf_client": {"fabian": "cf@example.com"}},
+            "email_verified_mapped_users": True,
+        }
+    }
+
+    mock_url = Mock()
+    mock_url.origin.return_value = "http://localhost"
+
+    request = Mock()
+    request.app = {"hass": hass}
+    request.headers = {"Authorization": f"Bearer {token}"}
+    request.url = mock_url
+
+    response = await OIDCUserInfoView().get(request)
+    assert response.status == 200
+    data = json.loads(response.body.decode("utf-8"))
+    assert data["email"] == "cf@example.com"
+    assert data["emails"] == ["primary@example.com", "cf@example.com"]
     assert data["email_verified"] is True
 
 

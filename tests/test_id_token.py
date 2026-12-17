@@ -441,6 +441,95 @@ async def test_id_token_uses_user_email_map_when_configured():
     assert claims["email_verified"] is True
 
 
+@pytest.mark.asyncio
+async def test_id_token_multi_email_client_override_and_login_hint():
+    """Multi-email mapping emits emails array and respects per-client override and login_hint."""
+    private_key, public_pem = _make_keys()
+    user = _make_user(name="Fabian Seitz", username="fabian")
+
+    # 1. Default primary + emails array
+    verifier, challenge = _pkce_pair()
+    hass = _build_token_hass(
+        private_key,
+        user=user,
+        auth_code_data={
+            "client_id": "test_client",
+            "redirect_uri": "https://example.com/callback",
+            "user_id": "user123",
+            "scope": "openid email",
+            "nonce": None,
+            "auth_time": int(time.time()),
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "expires_at": time.time() + 600,
+        },
+    )
+    hass.data["oidc_provider"]["user_email_map"] = {
+        "fabian": ["primary@example.com", "alt@example.com"]
+    }
+    hass.data["oidc_provider"]["email_verified_mapped_users"] = True
+
+    response = await OIDCTokenView().post(_post_authorization_code(hass, code_verifier=verifier))
+    claims = _decode_id_token(json.loads(response.body.decode("utf-8"))["id_token"], public_pem)
+    assert claims["email"] == "primary@example.com"
+    assert claims["emails"] == ["primary@example.com", "alt@example.com"]
+
+    # 2. login_hint selects matching alias
+    verifier2, challenge2 = _pkce_pair()
+    hass2 = _build_token_hass(
+        private_key,
+        user=user,
+        auth_code_data={
+            "client_id": "test_client",
+            "redirect_uri": "https://example.com/callback",
+            "user_id": "user123",
+            "scope": "openid email",
+            "nonce": None,
+            "auth_time": int(time.time()),
+            "code_challenge": challenge2,
+            "code_challenge_method": "S256",
+            "login_hint": "ALT@example.com",
+            "expires_at": time.time() + 600,
+        },
+    )
+    hass2.data["oidc_provider"]["user_email_map"] = {
+        "fabian": ["primary@example.com", "alt@example.com"]
+    }
+    resp2 = await OIDCTokenView().post(_post_authorization_code(hass2, code_verifier=verifier2))
+    claims2 = _decode_id_token(json.loads(resp2.body.decode("utf-8"))["id_token"], public_pem)
+    assert claims2["email"] == "alt@example.com"
+    assert claims2["emails"] == ["primary@example.com", "alt@example.com"]
+
+    # 3. Per-client override wins over login_hint and primary
+    verifier3, challenge3 = _pkce_pair()
+    hass3 = _build_token_hass(
+        private_key,
+        user=user,
+        auth_code_data={
+            "client_id": "test_client",
+            "redirect_uri": "https://example.com/callback",
+            "user_id": "user123",
+            "scope": "openid email",
+            "nonce": None,
+            "auth_time": int(time.time()),
+            "code_challenge": challenge3,
+            "code_challenge_method": "S256",
+            "login_hint": "primary@example.com",
+            "expires_at": time.time() + 600,
+        },
+    )
+    hass3.data["oidc_provider"]["user_email_map"] = {
+        "fabian": ["primary@example.com", "alt@example.com"]
+    }
+    hass3.data["oidc_provider"]["client_email_overrides"] = {
+        "test_client": {"fabian": "cf@example.com"}
+    }
+    resp3 = await OIDCTokenView().post(_post_authorization_code(hass3, code_verifier=verifier3))
+    claims3 = _decode_id_token(json.loads(resp3.body.decode("utf-8"))["id_token"], public_pem)
+    assert claims3["email"] == "cf@example.com"
+    assert claims3["emails"] == ["primary@example.com", "alt@example.com", "cf@example.com"]
+
+
 # ---------------------------------------------------------------------------
 # Refresh-token grant re-issues an id_token
 # ---------------------------------------------------------------------------

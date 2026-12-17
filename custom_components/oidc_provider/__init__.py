@@ -26,11 +26,13 @@ from .client_manager import (
 from .const import (
     CONF_ALLOW_CLIENT_METADATA_DOCUMENTS,
     CONF_ALLOW_DYNAMIC_REGISTRATION,
+    CONF_CLIENT_EMAIL_OVERRIDES,
     CONF_EMAIL_VERIFIED_MAPPED_USERS,
     CONF_REQUIRE_PKCE,
     CONF_USER_EMAIL_MAP,
     DEFAULT_ALLOW_CLIENT_METADATA_DOCUMENTS,
     DEFAULT_ALLOW_DYNAMIC_REGISTRATION,
+    DEFAULT_CLIENT_EMAIL_OVERRIDES,
     DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
     DEFAULT_REQUIRE_PKCE,
     DEFAULT_USER_EMAIL_MAP,
@@ -39,6 +41,7 @@ from .const import (
     STORAGE_KEY_TOKENS,
 )
 from .http import (
+    _parse_client_email_overrides,
     _parse_user_email_map,
     async_rotate_signing_key,
     client_sessions,
@@ -170,10 +173,18 @@ def _apply_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except ValueError as err:
         _LOGGER.warning("Ignoring invalid %s option: %s", CONF_USER_EMAIL_MAP, err)
         hass.data[DOMAIN][CONF_USER_EMAIL_MAP] = {}
-    hass.data[DOMAIN][CONF_EMAIL_VERIFIED_MAPPED_USERS] = bool(
-        entry.options.get(
-            CONF_EMAIL_VERIFIED_MAPPED_USERS, DEFAULT_EMAIL_VERIFIED_MAPPED_USERS
+    raw_client_overrides = entry.options.get(
+        CONF_CLIENT_EMAIL_OVERRIDES, DEFAULT_CLIENT_EMAIL_OVERRIDES
+    )
+    try:
+        hass.data[DOMAIN][CONF_CLIENT_EMAIL_OVERRIDES] = _parse_client_email_overrides(
+            raw_client_overrides
         )
+    except ValueError as err:
+        _LOGGER.warning("Ignoring invalid %s option: %s", CONF_CLIENT_EMAIL_OVERRIDES, err)
+        hass.data[DOMAIN][CONF_CLIENT_EMAIL_OVERRIDES] = {}
+    hass.data[DOMAIN][CONF_EMAIL_VERIFIED_MAPPED_USERS] = bool(
+        entry.options.get(CONF_EMAIL_VERIFIED_MAPPED_USERS, DEFAULT_EMAIL_VERIFIED_MAPPED_USERS)
     )
 
 

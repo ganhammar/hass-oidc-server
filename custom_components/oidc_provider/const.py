@@ -76,9 +76,13 @@ CONF_REQUIRE_PKCE = "require_pkce"
 
 # Optional user-to-email mapping for HA accounts whose username/name is not an email
 CONF_USER_EMAIL_MAP = "user_email_map"
-DEFAULT_USER_EMAIL_MAP = ""
+DEFAULT_USER_EMAIL_MAP: dict[str, list[str]] = {}
+CONF_CLIENT_EMAIL_OVERRIDES = "client_email_overrides"
+DEFAULT_CLIENT_EMAIL_OVERRIDES: dict[str, dict[str, str]] = {}
 CONF_EMAIL_VERIFIED_MAPPED_USERS = "email_verified_mapped_users"
 DEFAULT_EMAIL_VERIFIED_MAPPED_USERS = False
+CONF_MANAGE_USER_EMAILS = "manage_user_emails"
+DEFAULT_MANAGE_USER_EMAILS = False
 
 # Dynamic client registration (RFC 7591). Off for new installs because anyone
 # who can reach /oidc/register can create a client while it is on.

@@ -27,20 +27,59 @@
           "require_pkce": "Require PKCE",
           "allow_client_metadata_documents": "Allow client metadata documents",
           "allow_dynamic_registration": "Allow dynamic client registration",
-          "user_email_map": "User email mapping (username=email or JSON)",
-          "email_verified_mapped_users": "Mark mapped emails as verified"
+          "email_verified_mapped_users": "Mark mapped emails as verified",
+          "manage_user_emails": "Configure user email mappings"
         },
         "data_description": {
           "require_pkce": "Authorization requests must carry an S256 PKCE code challenge, as OAuth 2.1 requires.",
           "allow_client_metadata_documents": "Accept clients that identify themselves with an HTTPS URL serving their metadata (Client ID Metadata Documents). Claude, Claude Code and other MCP clients sign in this way without registering first. Home Assistant fetches the document from the public internet when a sign-in starts, and every sign-in through such a client stops on a consent screen showing the client's host. Turning this off ends the sessions of these clients at their next token refresh.",
           "allow_dynamic_registration": "Let clients register themselves at /oidc/register (RFC 7591). Anyone who can reach Home Assistant can then register a client, and every sign-in through such a client stops on a consent screen. Turning this off stops new registrations; clients that already registered keep working until you revoke them.",
-          "user_email_map": "Optional mapping from Home Assistant user ID, username, or display name to an email address (e.g. 'alice=alice@example.com' or JSON) for accounts whose username is not an email.",
-          "email_verified_mapped_users": "Emit email_verified=true for emails resolved via user_email_map. Enable only when you have verified the mapped addresses."
+          "email_verified_mapped_users": "Emit email_verified=true for emails resolved via configured user email mappings. Enable only when you have verified the mapped addresses.",
+          "manage_user_emails": "Open the email mapping menu to add, edit, or remove email addresses for Home Assistant users and per-client email overrides."
+        }
+      },
+      "email_menu": {
+        "title": "User Email Mappings",
+        "description": "{current_mappings}",
+        "menu_options": {
+          "add_edit_user_email": "Add or update user emails",
+          "remove_user_email": "Remove user email mapping",
+          "manage_client_email": "Set or clear per-client email override",
+          "save_options": "Save and close"
+        }
+      },
+      "add_edit_user_email": {
+        "title": "Add or Update User Emails",
+        "description": "Select a Home Assistant user (or enter a username/ID) and configure their primary and optional additional email addresses.",
+        "data": {
+          "user": "Home Assistant user",
+          "primary_email": "Primary email address",
+          "additional_emails": "Additional email addresses"
+        }
+      },
+      "remove_user_email": {
+        "title": "Remove User Email Mapping",
+        "description": "Select a user email mapping to remove.",
+        "data": {
+          "user": "Mapped user"
+        }
+      },
+      "manage_client_email": {
+        "title": "Per-Client Email Override",
+        "description": "Override which email address is emitted as the primary email claim for a specific OIDC client. Leave Email empty to remove an override.",
+        "data": {
+          "client_id": "OIDC client",
+          "user": "Home Assistant user",
+          "email": "Email address (leave empty to remove)"
         }
       }
     },
     "error": {
-      "invalid_user_email_map": "Enter valid 'username=email' pairs or a JSON object with valid email addresses."
+      "invalid_user_email_map": "Enter valid 'username=email' pairs or a JSON object with valid email addresses.",
+      "invalid_client_email_overrides": "Enter a valid JSON object mapping client IDs to user email addresses.",
+      "invalid_email": "Enter a valid email address.",
+      "invalid_user": "Select or enter a Home Assistant user.",
+      "invalid_client": "Select or enter an OIDC client."
     }
   },
   "config_panel": {

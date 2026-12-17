@@ -44,6 +44,7 @@ from .const import (
     CODE_CHALLENGE_METHOD_S256,
     CONF_ALLOW_CLIENT_METADATA_DOCUMENTS,
     CONF_ALLOW_DYNAMIC_REGISTRATION,
+    CONF_CLIENT_EMAIL_OVERRIDES,
     CONF_EMAIL_VERIFIED_MAPPED_USERS,
     CONF_REQUIRE_PKCE,
     CONF_USER_EMAIL_MAP,
@@ -51,7 +52,6 @@ from .const import (
     DEFAULT_ALLOW_DYNAMIC_REGISTRATION,
     DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
     DEFAULT_REQUIRE_PKCE,
-    DEFAULT_USER_EMAIL_MAP,
     DOMAIN,
     GRANT_TYPE_AUTHORIZATION_CODE,
     GRANT_TYPE_REFRESH_TOKEN,
@@ -760,13 +760,30 @@ def _looks_like_email(value: str) -> bool:
     return bool(local) and "." in domain
 
 
-def _parse_user_email_map(raw: Any) -> dict[str, str]:
-    """Parse an optional user->email mapping from dict, JSON, or key=email lines."""
-    if raw is None or raw == "":
+def _dedupe_emails(emails: list[str]) -> list[str]:
+    """Deduplicate email addresses case-insensitively while preserving order."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in emails:
+        email = str(raw).strip()
+        if not email:
+            continue
+        if not _looks_like_email(email):
+            raise ValueError(f"Invalid email address: {raw!r}")
+        lowered = email.lower()
+        if lowered not in seen:
+            seen.add(lowered)
+            result.append(email)
+    return result
+
+
+def _parse_user_email_map(raw: Any) -> dict[str, list[str]]:
+    """Parse an optional user->emails mapping from dict, JSON, or key=email lines."""
+    if raw is None or raw == "" or raw == {}:
         return {}
-    mapping: dict[str, str] = {}
+    mapping: dict[str, list[str]] = {}
     if isinstance(raw, dict):
-        items = raw.items()
+        items = list(raw.items())
     elif isinstance(raw, str):
         text = raw.strip()
         if not text:
@@ -775,7 +792,7 @@ def _parse_user_email_map(raw: Any) -> dict[str, str]:
             parsed = json.loads(text)
             if not isinstance(parsed, dict):
                 raise ValueError("user_email_map JSON must be an object")
-            items = parsed.items()
+            items = list(parsed.items())
         else:
             pairs: list[tuple[str, str]] = []
             for chunk in re.split(r"[\r\n,;]+", text):
@@ -795,46 +812,124 @@ def _parse_user_email_map(raw: Any) -> dict[str, str]:
 
     for k, v in items:
         key = str(k).strip().lower()
-        email = str(v).strip()
-        if not key or not _looks_like_email(email):
+        if not key:
+            raise ValueError(f"Invalid user_email_map key: {k!r}")
+        raw_emails = list(v) if isinstance(v, (list, tuple)) else [v]
+        emails = _dedupe_emails([str(item) for item in raw_emails])
+        if not emails:
             raise ValueError(f"Invalid user_email_map entry: {k!r} -> {v!r}")
-        mapping[key] = email
+        existing = mapping.get(key, [])
+        mapping[key] = _dedupe_emails([*existing, *emails])
     return mapping
+
+
+def _parse_client_email_overrides(raw: Any) -> dict[str, dict[str, str]]:
+    """Parse optional per-client email overrides: {client_id: {user_key: email}}."""
+    if raw is None or raw == "" or raw == {}:
+        return {}
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return {}
+        parsed = json.loads(text)
+    else:
+        parsed = raw
+    if not isinstance(parsed, dict):
+        raise ValueError("client_email_overrides must be a mapping")
+
+    overrides: dict[str, dict[str, str]] = {}
+    for raw_cid, raw_users in parsed.items():
+        cid = str(raw_cid).strip()
+        if not cid or not isinstance(raw_users, dict):
+            raise ValueError(f"Invalid client_email_overrides entry: {raw_cid!r}")
+        user_map: dict[str, str] = {}
+        for raw_ukey, raw_email in raw_users.items():
+            ukey = str(raw_ukey).strip().lower()
+            email = str(raw_email).strip()
+            if not ukey or not _looks_like_email(email):
+                raise ValueError(
+                    f"Invalid client_email_overrides entry for {cid!r}: "
+                    f"{raw_ukey!r} -> {raw_email!r}"
+                )
+            user_map[ukey] = email
+        if user_map:
+            overrides[cid] = user_map
+    return overrides
+
+
+def _user_lookup_keys(user: Any) -> list[str]:
+    """Return lowercased lookup keys for a user: user ID, HA username(s), display name."""
+    candidates: list[str] = []
+    if getattr(user, "id", None):
+        candidates.append(str(user.id).strip().lower())
+    for credential in getattr(user, "credentials", []):
+        if credential.auth_provider_type == "homeassistant":
+            uname = str(credential.data.get("username", "") or "").strip().lower()
+            if uname:
+                candidates.append(uname)
+    if getattr(user, "name", None):
+        candidates.append(str(user.name).strip().lower())
+    return candidates
 
 
 def _email_claims(
     user: Any,
     *,
-    user_email_map: dict[str, str] | None = None,
+    user_email_map: dict[str, list[str] | str] | None = None,
     email_verified_mapped: bool = False,
-) -> dict:
+    client_id: str | None = None,
+    login_hint: str | None = None,
+    client_email_overrides: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any]:
     """The email claims for a user, empty when Home Assistant knows no email for them.
 
-    An explicit ``user_email_map`` entry (matched by user ID, Home Assistant
-    username, or display name) takes precedence. Otherwise, a username that
-    looks like an email address goes without ``email_verified``: only an
-    administrator sets usernames, but nobody checked the address, and a client
-    can then decide for itself. Failing that, a name that looks like one goes
-    as unverified, since the person sets their own name.
+    An explicit ``client_email_overrides`` entry for ``(client_id, user)`` takes
+    highest precedence, followed by a ``login_hint`` matching one of the user's
+    configured ``user_email_map`` addresses, then the user's primary configured
+    address. When more than one email is configured, ``emails`` is also emitted.
     """
+    candidates = _user_lookup_keys(user)
+    configured_emails: list[str] = []
     if user_email_map:
-        candidates: list[str] = []
-        if getattr(user, "id", None):
-            candidates.append(str(user.id).strip().lower())
-        for credential in getattr(user, "credentials", []):
-            if credential.auth_provider_type == "homeassistant":
-                uname = str(credential.data.get("username", "") or "").strip().lower()
-                if uname:
-                    candidates.append(uname)
-        if getattr(user, "name", None):
-            candidates.append(str(user.name).strip().lower())
         for candidate in candidates:
-            mapped = user_email_map.get(candidate)
-            if mapped and _looks_like_email(mapped):
-                claim: dict[str, Any] = {"email": mapped}
-                if email_verified_mapped:
-                    claim["email_verified"] = True
-                return claim
+            raw_val = user_email_map.get(candidate)
+            if not raw_val:
+                continue
+            raw_list = list(raw_val) if isinstance(raw_val, (list, tuple)) else [str(raw_val)]
+            valid = [e.strip() for e in raw_list if _looks_like_email(str(e).strip())]
+            if valid:
+                configured_emails = _dedupe_emails(valid)
+                break
+
+    override_email: str | None = None
+    if client_id and client_email_overrides:
+        per_client = client_email_overrides.get(client_id) or {}
+        for candidate in candidates:
+            val = per_client.get(candidate)
+            if val and _looks_like_email(val.strip()):
+                override_email = val.strip()
+                break
+
+    selected_email: str | None = override_email
+    if selected_email is None and configured_emails and login_hint:
+        hint_lower = login_hint.strip().lower()
+        for addr in configured_emails:
+            if addr.lower() == hint_lower:
+                selected_email = addr
+                break
+    if selected_email is None and configured_emails:
+        selected_email = configured_emails[0]
+
+    if selected_email is not None:
+        claim: dict[str, Any] = {"email": selected_email}
+        all_emails = list(configured_emails)
+        if override_email and override_email.lower() not in {e.lower() for e in all_emails}:
+            all_emails.append(override_email)
+        if len(all_emails) > 1:
+            claim["emails"] = all_emails
+        if email_verified_mapped:
+            claim["email_verified"] = True
+        return claim
 
     for credential in getattr(user, "credentials", []):
         username = credential.data.get("username", "")
@@ -1086,6 +1181,7 @@ class OIDCContinueView(HomeAssistantView):
             "code_challenge": code_challenge,
             "code_challenge_method": code_challenge_method,
             "resource": resource,
+            "login_hint": stored_request.get("login_hint"),
             # What the user chose the client may do at the resource, when the
             # resource describes the access it offers
             "access": access,
@@ -1240,6 +1336,7 @@ class OIDCAuthorizationView(HomeAssistantView):
         # RFC 8707 resource indicator. Identifies the protected resource (e.g. the
         # MCP server) the access token will be used at; bound into the token aud.
         resource = _normalize_resource(request.query.get("resource"))
+        login_hint = (request.query.get("login_hint") or "").strip() or None
 
         # Validate parameters
         if not client_id or not redirect_uri or response_type != RESPONSE_TYPE_CODE:
@@ -1355,6 +1452,7 @@ class OIDCAuthorizationView(HomeAssistantView):
             "code_challenge": code_challenge,
             "code_challenge_method": code_challenge_method,
             "resource": resource,
+            "login_hint": login_hint,
             # A metadata document client is not stored, so the consent step
             # reads the client the document described from here.
             "metadata_client": metadata_client,
@@ -1727,7 +1825,13 @@ class OIDCTokenView(HomeAssistantView):
         redeemed_codes[code] = grant
 
         access_token = await self._generate_access_token(
-            _request, hass, user_id, scope, client_id, audience=resource
+            _request,
+            hass,
+            user_id,
+            scope,
+            client_id,
+            audience=resource,
+            login_hint=auth_data.get("login_hint"),
         )
 
         # Store refresh token (nonce + auth_time persisted so future refreshes
@@ -1740,6 +1844,7 @@ class OIDCTokenView(HomeAssistantView):
             "nonce": nonce,
             "auth_time": auth_time,
             "resource": resource,
+            "login_hint": auth_data.get("login_hint"),
             # The access the user chose at the resource, kept so the session
             # can show it and its refreshed tokens carry its scopes
             "access": access,
@@ -1785,6 +1890,7 @@ class OIDCTokenView(HomeAssistantView):
                 nonce=nonce,
                 auth_time=auth_time,
                 access_token=access_token,
+                login_hint=auth_data.get("login_hint"),
             )
 
         # The code was presented again while these tokens were being issued.
@@ -1954,6 +2060,7 @@ class OIDCTokenView(HomeAssistantView):
             scope,
             token_data["client_id"],
             audience=token_data.get("resource"),
+            login_hint=token_data.get("login_hint"),
         )
 
         response_body: dict[str, Any] = {
@@ -1977,6 +2084,7 @@ class OIDCTokenView(HomeAssistantView):
                 nonce=token_data.get("nonce"),
                 auth_time=token_data.get("auth_time"),
                 access_token=access_token,
+                login_hint=token_data.get("login_hint"),
             )
         return response_body
 
@@ -2088,6 +2196,7 @@ class OIDCTokenView(HomeAssistantView):
         scope: str,
         client_id: str,
         audience: str | None = None,
+        login_hint: str | None = None,
     ) -> str:
         """Generate a JWT access token (RFC 9068)."""
         now = int(time.time())
@@ -2110,6 +2219,8 @@ class OIDCTokenView(HomeAssistantView):
         }
         if audience:
             payload["azp"] = client_id
+        if login_hint:
+            payload["login_hint"] = login_hint
 
         # Include groups claim when the groups scope is requested
         requested_scopes = scope.split() if scope else []
@@ -2141,6 +2252,7 @@ class OIDCTokenView(HomeAssistantView):
         nonce: str | None,
         auth_time: int | None,
         access_token: str,
+        login_hint: str | None = None,
     ) -> str:
         """Generate an OIDC ID Token (OIDC Core 1.0 §2)."""
         now = int(time.time())
@@ -2197,6 +2309,9 @@ class OIDCTokenView(HomeAssistantView):
                             DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
                         )
                     ),
+                    client_id=client_id,
+                    login_hint=login_hint,
+                    client_email_overrides=hass.data[DOMAIN].get(CONF_CLIENT_EMAIL_OVERRIDES),
                 )
             )
 
@@ -2277,6 +2392,9 @@ class OIDCUserInfoView(HomeAssistantView):
                                 DEFAULT_EMAIL_VERIFIED_MAPPED_USERS,
                             )
                         ),
+                        client_id=payload.get("client_id") or payload.get("aud"),
+                        login_hint=payload.get("login_hint"),
+                        client_email_overrides=hass.data[DOMAIN].get(CONF_CLIENT_EMAIL_OVERRIDES),
                     )
                 )
 

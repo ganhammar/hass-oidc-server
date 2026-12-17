@@ -234,3 +234,62 @@ class TestOIDCProviderOptionsFlow:
             user_input={CONF_USER_EMAIL_MAP: "fabian=fabian@example.com"}
         )
         assert good["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+
+    async def test_structured_email_menu_add_edit_remove_and_client_override(self):
+        """Structured options flow adds multi-emails, per-client overrides, and removes entries."""
+        from custom_components.oidc_provider.const import (
+            CONF_CLIENT_EMAIL_OVERRIDES,
+            CONF_MANAGE_USER_EMAILS,
+            CONF_USER_EMAIL_MAP,
+        )
+
+        flow = _options_flow({})
+
+        menu = await flow.async_step_init(user_input={CONF_MANAGE_USER_EMAILS: True})
+        assert menu["type"] == data_entry_flow.FlowResultType.MENU
+        assert menu["step_id"] == "email_menu"
+
+        bad = await flow.async_step_add_edit_user_email(
+            user_input={"user": "fabian", "primary_email": "invalid", "additional_emails": []}
+        )
+        assert bad["type"] == data_entry_flow.FlowResultType.FORM
+        assert bad["errors"]["primary_email"] == "invalid_email"
+
+        after_add = await flow.async_step_add_edit_user_email(
+            user_input={
+                "user": "fabian",
+                "primary_email": "fabian@example.com",
+                "additional_emails": ["alias@example.com", "FABIAN@example.com"],
+            }
+        )
+        assert after_add["type"] == data_entry_flow.FlowResultType.MENU
+
+        after_client = await flow.async_step_manage_client_email(
+            user_input={
+                "client_id": "cf_client",
+                "user": "fabian",
+                "email": "alias@example.com",
+            }
+        )
+        assert after_client["type"] == data_entry_flow.FlowResultType.MENU
+
+        saved = await flow.async_step_save_options()
+        assert saved["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert saved["data"][CONF_USER_EMAIL_MAP] == {
+            "fabian": ["fabian@example.com", "alias@example.com"]
+        }
+        assert saved["data"][CONF_CLIENT_EMAIL_OVERRIDES] == {
+            "cf_client": {"fabian": "alias@example.com"}
+        }
+        assert CONF_MANAGE_USER_EMAILS not in saved["data"]
+
+        # Clear client override and remove user mapping
+        after_clear = await flow.async_step_manage_client_email(
+            user_input={"client_id": "cf_client", "user": "fabian", "email": ""}
+        )
+        assert after_clear["type"] == data_entry_flow.FlowResultType.MENU
+        after_remove = await flow.async_step_remove_user_email(user_input={"user": "fabian"})
+        assert after_remove["type"] == data_entry_flow.FlowResultType.MENU
+        saved2 = await flow.async_step_save_options()
+        assert saved2["data"][CONF_USER_EMAIL_MAP] == {}
+        assert saved2["data"][CONF_CLIENT_EMAIL_OVERRIDES] == {}
