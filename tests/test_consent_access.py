@@ -1348,12 +1348,16 @@ async def test_a_refresh_issuing_tokens_while_access_changes_issues_the_new_scop
     generate = OIDCTokenView._generate_access_token
     scopes_issued = []
 
-    async def slow(self, request, hass_, user_id, scope, client_id, audience=None):
+    async def slow(
+        self, request, hass_, user_id, scope, client_id, audience=None, login_hint=None
+    ):
         scopes_issued.append(scope)
         if len(scopes_issued) == 1:
             issuing.set()
             await release.wait()
-        return await generate(self, request, hass_, user_id, scope, client_id, audience)
+        return await generate(
+            self, request, hass_, user_id, scope, client_id, audience, login_hint
+        )
 
     monkeypatch.setattr(OIDCTokenView, "_generate_access_token", slow)
     refresh = asyncio.create_task(_token(hass, grant_type="refresh_token", refresh_token="fam.cur"))
