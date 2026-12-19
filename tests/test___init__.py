@@ -749,6 +749,7 @@ class TestListClientsService:
 
         call = Mock()
         call.data = {}
+        call.return_response = False
         await list_handler(call)
 
         notification_call = mock_hass.services.async_call.call_args
@@ -778,6 +779,7 @@ class TestListClientsService:
 
         call = Mock()
         call.data = {}
+        call.return_response = False
         await list_handler(call)
 
         notification_call = mock_hass.services.async_call.call_args
@@ -1162,15 +1164,20 @@ class TestServiceEdgeCases:
     async def test_register_client_returns_credentials_for_a_response(
         self, service_handlers, mock_hass
     ):
-        response = await service_handlers["register_client"](
-            _service_call(
-                {"client_name": "Responder", "redirect_uris": "https://app.example.com/cb"},
-                return_response=True,
+        with patch(
+            "custom_components.oidc_provider._resolve_issuer_url",
+            return_value="https://ha.example.com/oidc",
+        ):
+            response = await service_handlers["register_client"](
+                _service_call(
+                    {"client_name": "Responder", "redirect_uris": "https://app.example.com/cb"},
+                    return_response=True,
+                )
             )
-        )
 
         assert response["client_secret"]
         assert response["redirect_uris"] == ["https://app.example.com/cb"]
+        assert response["issuer_url"] == "https://ha.example.com/oidc"
         mock_hass.services.async_call.assert_not_awaited()
 
     @pytest.mark.parametrize(
@@ -1239,7 +1246,13 @@ class TestServiceEdgeCases:
             }
         }
 
-        response = await service_handlers["list_clients"](_service_call({}, return_response=True))
+        with patch(
+            "custom_components.oidc_provider._resolve_issuer_url",
+            return_value="https://ha.example.com/oidc",
+        ):
+            response = await service_handlers["list_clients"](
+                _service_call({}, return_response=True)
+            )
 
         assert response == {
             "clients": [
@@ -1249,8 +1262,31 @@ class TestServiceEdgeCases:
                     "client_host": "claude.ai",
                     "active_sessions": 1,
                 }
-            ]
+            ],
+            "issuer_url": "https://ha.example.com/oidc",
         }
         message = mock_hass.services.async_call.call_args[0][2]["message"]
         assert "Signed in through a metadata document" in message
         assert "`Claude Code`" in message
+
+
+class TestResolveIssuerUrl:
+    """Test the issuer URL advertised in service responses."""
+
+    def test_appends_the_oidc_path_to_the_base_url(self):
+        from custom_components.oidc_provider import _resolve_issuer_url
+
+        with patch(
+            "homeassistant.helpers.network.get_url", return_value="https://ha.example.com/"
+        ):
+            assert _resolve_issuer_url(Mock()) == "https://ha.example.com/oidc"
+
+    def test_is_empty_when_no_url_is_available(self):
+        from homeassistant.helpers.network import NoURLAvailableError
+
+        from custom_components.oidc_provider import _resolve_issuer_url
+
+        with patch(
+            "homeassistant.helpers.network.get_url", side_effect=NoURLAvailableError
+        ):
+            assert _resolve_issuer_url(Mock()) == ""

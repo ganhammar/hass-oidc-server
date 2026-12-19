@@ -1502,7 +1502,8 @@ async def test_client_actions_run_for_an_admin_and_without_a_user(
         response = await hass.services.async_call(
             DOMAIN, "list_clients", {}, blocking=True, return_response=True, context=context
         )
-        assert response == {"clients": []}
+        assert response["clients"] == []
+        assert "issuer_url" in response
 
 
 @pytest.mark.parametrize(
