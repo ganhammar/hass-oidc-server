@@ -293,3 +293,58 @@ class TestOIDCProviderOptionsFlow:
         saved2 = await flow.async_step_save_options()
         assert saved2["data"][CONF_USER_EMAIL_MAP] == {}
         assert saved2["data"][CONF_CLIENT_EMAIL_OVERRIDES] == {}
+
+    async def test_options_flow_uses_readable_labels(self):
+        """User/client dropdowns and summary show readable names instead of cryptic IDs."""
+        from unittest.mock import AsyncMock
+
+        from custom_components.oidc_provider.const import (
+            CONF_CLIENT_EMAIL_OVERRIDES,
+            CONF_USER_EMAIL_MAP,
+            DOMAIN,
+        )
+
+        flow = _options_flow(
+            {
+                CONF_USER_EMAIL_MAP: {"u-9f8e7d6c": ["fabian@example.com"]},
+                CONF_CLIENT_EMAIL_OVERRIDES: {
+                    "c-112233445566": {"u-9f8e7d6c": "alias@example.com"}
+                },
+            }
+        )
+        cred = Mock()
+        cred.auth_provider_type = "homeassistant"
+        cred.data = {"username": "fabian"}
+        user = Mock()
+        user.id = "u-9f8e7d6c"
+        user.name = "Fabian"
+        user.system_generated = False
+        user.credentials = [cred]
+        flow.hass.auth = Mock()
+        flow.hass.auth.async_get_users = AsyncMock(return_value=[user])
+        flow.hass.data = {
+            DOMAIN: {
+                "clients": {
+                    "c-112233445566": {"client_name": "Jellyfin"},
+                }
+            }
+        }
+
+        user_opts = await flow._user_select_options()
+        assert user_opts == [{"value": "u-9f8e7d6c", "label": "Fabian"}]
+
+        client_opts = flow._client_select_options()
+        assert client_opts == [{"value": "c-112233445566", "label": "Jellyfin"}]
+
+        menu = await flow.async_step_email_menu()
+        summary = menu["description_placeholders"]["current_mappings"]
+        assert "**Fabian**: fabian@example.com" in summary
+        assert "**Jellyfin**: **Fabian** → alias@example.com" in summary
+        assert "u-9f8e7d6c" not in summary
+        assert "c-112233445566" not in summary
+
+        remove_form = await flow.async_step_remove_user_email()
+        selector_cfg = remove_form["data_schema"].schema["user"].config
+        assert selector_cfg["options"] == [
+            {"value": "u-9f8e7d6c", "label": "Fabian: fabian@example.com"}
+        ]

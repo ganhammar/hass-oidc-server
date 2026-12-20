@@ -119,8 +119,13 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
                     if uname:
                         break
             display = str(getattr(user, "name", "") or uid).strip()
-            label = f"{display} ({uname})" if uname else display
+            label = (
+                f"{display} ({uname})"
+                if uname and uname.lower() != display.lower()
+                else display
+            )
             options.append({"value": uid, "label": label})
+        options.sort(key=lambda opt: opt["label"].lower())
         return options
 
     def _client_select_options(self) -> list[dict[str, str]]:
@@ -131,16 +136,77 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
         clients = data.get(DOMAIN, {}).get("clients", {})
         if not isinstance(clients, dict):
             return []
-        return [
+        name_counts: dict[str, int] = {}
+        for cid, client in clients.items():
+            if isinstance(client, dict):
+                name = str(client.get("client_name") or cid).strip()
+                name_counts[name] = name_counts.get(name, 0) + 1
+        options = [
             {
                 "value": str(cid),
-                "label": f"{client.get('client_name', cid)} ({str(cid)[:8]})",
+                "label": (
+                    f"{name} ({str(cid)[:8]})"
+                    if name_counts.get(name, 0) > 1
+                    else name
+                ),
             }
             for cid, client in clients.items()
             if isinstance(client, dict)
+            for name in (str(client.get("client_name") or cid).strip(),)
         ]
+        options.sort(key=lambda opt: opt["label"].lower())
+        return options
 
-    def _format_mappings_summary(self) -> str:
+    async def _user_label_map(
+        self, user_options: list[dict[str, str]] | None = None
+    ) -> dict[str, str]:
+        """Map Home Assistant user IDs and usernames (lowercased) to readable labels."""
+        label_map: dict[str, str] = {}
+        opts = user_options if user_options is not None else await self._user_select_options()
+        for opt in opts:
+            label_map[opt["value"].lower()] = opt["label"]
+        auth = getattr(self.hass, "auth", None) if self.hass else None
+        if auth is not None and hasattr(auth, "async_get_users"):
+            try:
+                users = await auth.async_get_users()
+            except TypeError:
+                users = []
+            if isinstance(users, (list, tuple, set)):
+                for user in users:
+                    if getattr(user, "system_generated", False):
+                        continue
+                    uid = str(getattr(user, "id", "") or "").strip()
+                    display = str(getattr(user, "name", "") or uid).strip()
+                    uname = ""
+                    for cred in getattr(user, "credentials", []) or []:
+                        if getattr(cred, "auth_provider_type", "") == "homeassistant":
+                            cred_data = getattr(cred, "data", None) or {}
+                            uname = str(cred_data.get("username", "") or "").strip()
+                            if uname:
+                                break
+                    label = (
+                        f"{display} ({uname})"
+                        if uname and uname.lower() != display.lower()
+                        else display
+                    )
+                    if uid:
+                        label_map[uid.lower()] = label
+                    if uname:
+                        label_map[uname.lower()] = label
+        return label_map
+
+    def _client_label_map(
+        self, client_options: list[dict[str, str]] | None = None
+    ) -> dict[str, str]:
+        """Map OIDC client IDs to human-readable client names."""
+        opts = client_options if client_options is not None else self._client_select_options()
+        return {opt["value"]: opt["label"] for opt in opts}
+
+    def _format_mappings_summary(
+        self,
+        user_labels: dict[str, str] | None = None,
+        client_labels: dict[str, str] | None = None,
+    ) -> str:
         """Render a human-readable summary of current email mappings and overrides."""
         try:
             user_map = _parse_user_email_map(self._working_options.get(CONF_USER_EMAIL_MAP))
@@ -153,11 +219,15 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
         except ValueError:
             overrides = {}
 
+        u_labels = user_labels or {}
+        c_labels = client_labels or {}
+
         lines: list[str] = []
         if user_map:
             lines.append("**User emails:**")
             for ukey, emails in user_map.items():
-                lines.append(f"- `{ukey}`: {', '.join(emails)}")
+                display_user = u_labels.get(ukey.lower(), ukey)
+                lines.append(f"- **{display_user}**: {', '.join(emails)}")
         else:
             lines.append("No user email mappings configured.")
 
@@ -165,8 +235,11 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
             lines.append("")
             lines.append("**Per-client overrides:**")
             for cid, users in overrides.items():
-                pairs = ", ".join(f"`{u}` → {e}" for u, e in users.items())
-                lines.append(f"- `{cid}`: {pairs}")
+                display_client = c_labels.get(cid, cid)
+                pairs = ", ".join(
+                    f"**{u_labels.get(u.lower(), u)}** → {e}" for u, e in users.items()
+                )
+                lines.append(f"- **{display_client}**: {pairs}")
         return "\n".join(lines)
 
     async def async_step_init(self, user_input=None):
@@ -244,6 +317,8 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
         """Show the user email mapping & per-client override menu."""
         if not self._working_options:
             self._working_options = dict(self.config_entry.options or {})
+        user_labels = await self._user_label_map()
+        client_labels = self._client_label_map()
         return self.async_show_menu(
             step_id="email_menu",
             menu_options=[
@@ -252,7 +327,12 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
                 "manage_client_email",
                 "save_options",
             ],
-            description_placeholders={"current_mappings": self._format_mappings_summary()},
+            description_placeholders={
+                "current_mappings": self._format_mappings_summary(
+                    user_labels=user_labels,
+                    client_labels=client_labels,
+                )
+            },
         )
 
     async def async_step_add_edit_user_email(self, user_input=None):
@@ -331,7 +411,12 @@ class OIDCProviderOptionsFlow(config_entries.OptionsFlow):
             self._working_options[CONF_USER_EMAIL_MAP] = current
             return await self.async_step_email_menu()
 
-        opts = [{"value": k, "label": f"{k}: {', '.join(v)}"} for k, v in current.items()]
+        user_labels = await self._user_label_map()
+        opts = [
+            {"value": k, "label": f"{user_labels.get(k.lower(), k)}: {', '.join(v)}"}
+            for k, v in current.items()
+        ]
+        opts.sort(key=lambda opt: opt["label"].lower())
         return self.async_show_form(
             step_id="remove_user_email",
             data_schema=vol.Schema(
