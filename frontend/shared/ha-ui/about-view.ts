@@ -1,6 +1,7 @@
 import { css, html, nothing, type TemplateResult } from "lit";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import type { HaRepoMeta } from "../vite-repo-meta";
+import { buildHaIntegrationUrl, navigateToHaPath } from "./panel-shell";
 import { renderEmptyState, renderHeroCard, renderSkeletonRows, renderStatusPill } from "./primitives";
 
 export interface GitHubIssueItem {
@@ -21,6 +22,13 @@ export interface AboutViewState {
   issuesError?: string;
 }
 
+export interface AboutViewRenderOptions {
+  locale?: "en" | "de";
+  onNavigateHa?: (path: string) => void;
+  onCopyText?: (text: string) => void;
+  onOpenSettings?: () => void;
+}
+
 export const haAboutStyles = css`
   .ha-subtabs {
     display: flex;
@@ -29,43 +37,69 @@ export const haAboutStyles = css`
     margin-bottom: 14px;
   }
   .ha-subtab {
-    border: 1px solid var(--ha-ui-glass-border);
-    background: var(--ha-ui-glass-bg);
-    color: var(--muted);
+    border: 1px solid var(--faserf-border, var(--border));
+    background: var(--faserf-surface, var(--surface));
+    color: var(--faserf-text-muted, var(--muted));
     border-radius: 999px;
-    padding: 6px 14px;
+    min-height: var(--faserf-tap-min, 44px);
+    padding: 8px 14px;
     font: inherit;
     font-size: 0.8rem;
     font-weight: 600;
     cursor: pointer;
     transition: all 180ms var(--ha-ui-spring);
   }
+  .ha-subtab:focus-visible,
+  .ha-link-tile:focus-visible {
+    outline: 2px solid var(--faserf-focus-ring, var(--accent));
+    outline-offset: 2px;
+  }
   .ha-subtab.active {
-    background: var(--accent);
-    color: var(--accent-fg, #fff);
+    background: var(--faserf-accent, var(--accent));
+    color: var(--faserf-on-accent, var(--accent-fg));
     border-color: transparent;
   }
   .ha-link-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
     gap: 10px;
     margin-bottom: 12px;
   }
   .ha-link-tile {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: 4px;
-    padding: 12px 14px;
-    border-radius: 12px;
-    background: var(--surface-2);
-    border: 1px solid var(--ha-ui-glass-border);
-    color: var(--primary-text-color);
+    min-height: var(--faserf-tap-min, 44px);
+    padding: 13px 15px;
+    border-radius: var(--faserf-radius-md, 14px);
+    background: var(--ha-ui-glass-bg, var(--faserf-surface, var(--surface)));
+    border: 1px solid var(--ha-ui-glass-border, var(--faserf-border, var(--border)));
+    color: var(--faserf-text, var(--primary-text-color));
+    font: inherit;
+    text-align: left;
     text-decoration: none;
+    cursor: pointer;
     transition: transform var(--ha-ui-spring-fast), border-color 180ms ease;
+  }
+  button.ha-link-tile {
+    width: 100%;
   }
   .ha-link-tile:hover {
     border-color: var(--accent);
     transform: translate3d(0, -1px, 0);
+  }
+  .ha-link-tile-sub {
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+  .ha-about-owner {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .ha-about-owner:hover {
+    text-decoration: underline;
   }
   .ha-md h4 {
     margin: 14px 0 6px;
@@ -100,7 +134,7 @@ export const haAboutStyles = css`
     justify-content: space-between;
     align-items: flex-start;
     gap: 10px;
-    padding: 10px 0;
+    padding: 11px 0;
     border-bottom: 1px solid var(--ha-ui-glass-border);
     text-decoration: none;
     color: inherit;
@@ -111,16 +145,85 @@ export const haAboutStyles = css`
   .ha-issue-row:hover strong {
     color: var(--accent);
   }
+  .ha-about-footer {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ha-ui-glass-border);
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-align: center;
+  }
+  .ha-about-footer a {
+    color: var(--accent);
+    margin: 0 8px;
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .ha-about-footer a:hover {
+    text-decoration: underline;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ha-subtab,
+    .ha-link-tile {
+      transition: none !important;
+    }
+  }
 `;
 
-export async function fetchOpenGitHubIssues(githubRepo: string): Promise<GitHubIssueItem[]> {
+const GITHUB_ISSUES_TTL_MS = 5 * 60 * 1000;
+const _issuesCache = new Map<string, { at: number; items: GitHubIssueItem[] }>();
+
+export async function fetchOpenGitHubIssues(
+  githubRepo: string,
+  force = false,
+): Promise<GitHubIssueItem[]> {
   if (!githubRepo) return [];
-  const res = await fetch(`https://api.github.com/repos/${githubRepo}/issues?state=open&per_page=8`, {
-    headers: { Accept: "application/vnd.github+json" },
-  });
-  if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-  const data = (await res.json()) as Array<GitHubIssueItem & { pull_request?: unknown }>;
-  return data.filter((item) => !item.pull_request);
+  const cached = _issuesCache.get(githubRepo);
+  if (!force && cached && Date.now() - cached.at < GITHUB_ISSUES_TTL_MS) {
+    return cached.items;
+  }
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : undefined;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${githubRepo}/issues?state=open&per_page=8`, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: controller?.signal,
+    });
+    if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+    const data = (await res.json()) as Array<GitHubIssueItem & { pull_request?: unknown }>;
+    const items = data.filter((item) => !item.pull_request);
+    _issuesCache.set(githubRepo, { at: Date.now(), items });
+    return items;
+  } catch (err) {
+    if (cached) return cached.items;
+    throw err;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function renderOwnerLinks(codeowners: string[]): TemplateResult {
+  return html`${codeowners.map((raw, idx) => {
+    const handle = raw.replace(/^@/, "").trim();
+    return html`${idx > 0 ? ", " : ""}<a class="ha-about-owner" href=${`https://github.com/${encodeURIComponent(handle)}`} target="_blank" rel="noopener noreferrer">@${handle}</a>`;
+  })}`;
+}
+
+function renderPersistentFooter(de: boolean): TemplateResult {
+  return html`
+    <footer class="ha-about-footer" data-faserf-footer>
+      <div>
+        <a href="https://github.com/FaserF" target="_blank" rel="noopener noreferrer" data-faserf-footer-profile>@FaserF ↗</a>
+        <a href="https://fabiseitz.de/sponsor.html" target="_blank" rel="noopener noreferrer" data-faserf-footer-sponsor>♥ ${de ? "Unterstützen / Spenden" : "Support / Donate"}</a>
+        <a href="https://github.com/FaserF/repo-template" target="_blank" rel="noopener noreferrer" data-faserf-footer-attribution>FaserF/repo-template</a>
+      </div>
+      <div data-faserf-ai-notice style="margin-top:6px;opacity:0.82;">
+        ${de
+          ? "KI-Transparenz: Künstliche Intelligenz unterstützt die Entwicklung und Wartung von FaserF Open-Source-Repositories unter menschlicher Kontrolle."
+          : "AI Transparency: Artificial intelligence assists in developing and maintaining FaserF open-source repositories under human oversight."}
+      </div>
+    </footer>
+  `;
 }
 
 export function renderAboutView(
@@ -128,36 +231,74 @@ export function renderAboutView(
   state: AboutViewState,
   onStateChange: (patch: Partial<AboutViewState>) => void,
   onReloadIssues?: () => void,
+  opts?: AboutViewRenderOptions,
 ): TemplateResult {
+  const de = opts?.locale === "de";
   const newIssueUrl = meta.issueTracker
     ? `${meta.issueTracker.replace(/\/$/, "")}/new/choose`
     : "";
+  const releasesUrl = meta.githubRepo
+    ? `https://github.com/${meta.githubRepo}/releases`
+    : "";
+  const haSettingsUrl = buildHaIntegrationUrl(meta.domain);
+  const goHa = (path: string) => {
+    if (opts?.onNavigateHa) opts.onNavigateHa(path);
+    else navigateToHaPath(path);
+  };
+  const diagLabel = `${meta.domain} v${meta.version}`;
 
   return html`
     <div class="ha-tab-enter">
       ${renderHeroCard({
         eyebrow: meta.domain,
         value: meta.name,
-        subtitle: `License: ${meta.license}${meta.codeowners.length ? ` • Maintainers: ${meta.codeowners.join(", ")}` : ""}`,
+        subtitle: `${de ? "Lizenz" : "License"}: ${meta.license}${meta.codeowners.length ? ` • ${de ? "Betreuer" : "Maintainers"}: ${meta.codeowners.join(", ")}` : ""}`,
         badge: renderStatusPill(`v${meta.version}`, "accent"),
-        actions: newIssueUrl
-          ? html`
-              <a class="ha-ui-btn primary" href=${newIssueUrl} target="_blank" rel="noopener noreferrer">
-                Report Issue
-              </a>
-            `
-          : undefined,
+        actions: html`
+          ${opts?.onOpenSettings
+            ? html`
+                <button type="button" class="ha-ui-btn" @click=${opts.onOpenSettings}>
+                  ${de ? "Einstellungen" : "Settings"}
+                </button>
+              `
+            : nothing}
+          ${newIssueUrl
+            ? html`
+                <a class="ha-ui-btn primary" href=${newIssueUrl} target="_blank" rel="noopener noreferrer">
+                  ${de ? "Problem melden" : "Report Issue"}
+                </a>
+              `
+            : nothing}
+        `,
       })}
 
-      <div class="ha-subtabs" role="tablist" aria-label="About sections">
-        <button class="ha-subtab ${state.subTab === "overview" ? "active" : ""}" @click=${() => onStateChange({ subTab: "overview" })}>
-          Overview & Credits
+      <div class="ha-subtabs" role="tablist" aria-label=${de ? "Über-Bereiche" : "About sections"}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected=${state.subTab === "overview" ? "true" : "false"}
+          class="ha-subtab ${state.subTab === "overview" ? "active" : ""}"
+          @click=${() => onStateChange({ subTab: "overview" })}
+        >
+          ${de ? "Übersicht & Credits" : "Overview & Credits"}
         </button>
-        <button class="ha-subtab ${state.subTab === "readme" ? "active" : ""}" @click=${() => onStateChange({ subTab: "readme" })}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected=${state.subTab === "readme" ? "true" : "false"}
+          class="ha-subtab ${state.subTab === "readme" ? "active" : ""}"
+          @click=${() => onStateChange({ subTab: "readme" })}
+        >
           README (${meta.readmeSections.length})
         </button>
-        <button class="ha-subtab ${state.subTab === "issues" ? "active" : ""}" @click=${() => onStateChange({ subTab: "issues" })}>
-          Open Issues ${state.issues ? `(${state.issues.length})` : ""}
+        <button
+          type="button"
+          role="tab"
+          aria-selected=${state.subTab === "issues" ? "true" : "false"}
+          class="ha-subtab ${state.subTab === "issues" ? "active" : ""}"
+          @click=${() => onStateChange({ subTab: "issues" })}
+        >
+          ${de ? "Offene Issues" : "Open Issues"} ${state.issues ? `(${state.issues.length})` : ""}
         </button>
       </div>
 
@@ -168,7 +309,17 @@ export function renderAboutView(
                 ? html`
                     <a class="ha-link-tile" href=${meta.documentation} target="_blank" rel="noopener noreferrer">
                       <span class="ha-hero-eyebrow">Repository</span>
-                      <strong>GitHub & Docs ↗</strong>
+                      <strong>GitHub &amp; Docs ↗</strong>
+                      <span class="ha-link-tile-sub">${meta.githubRepo || (de ? "Dokumentation öffnen" : "Open documentation")}</span>
+                    </a>
+                  `
+                : nothing}
+              ${releasesUrl
+                ? html`
+                    <a class="ha-link-tile" href=${releasesUrl} target="_blank" rel="noopener noreferrer">
+                      <span class="ha-hero-eyebrow">${de ? "Änderungen" : "Changelog"}</span>
+                      <strong>${de ? "Releases & Hinweise ↗" : "Releases & Notes ↗"}</strong>
+                      <span class="ha-link-tile-sub">v${meta.version}</span>
                     </a>
                   `
                 : nothing}
@@ -177,24 +328,57 @@ export function renderAboutView(
                     <a class="ha-link-tile" href=${meta.issueTracker} target="_blank" rel="noopener noreferrer">
                       <span class="ha-hero-eyebrow">Support</span>
                       <strong>Issue Tracker ↗</strong>
+                      <span class="ha-link-tile-sub">${de ? "Bugs & Ideen melden" : "Report bugs & features"}</span>
                     </a>
                   `
                 : nothing}
-              <div class="ha-link-tile">
-                <span class="ha-hero-eyebrow">License</span>
-                <strong>${meta.license}</strong>
-              </div>
+              <a
+                class="ha-link-tile"
+                href=${haSettingsUrl}
+                target="_top"
+                @click=${(e: Event) => {
+                  if (opts?.onNavigateHa) {
+                    e.preventDefault();
+                    goHa(haSettingsUrl);
+                  }
+                }}
+              >
+                <span class="ha-hero-eyebrow">Home Assistant</span>
+                <strong>${de ? "Geräte & Dienste ↗" : "Devices & Services ↗"}</strong>
+                <span class="ha-link-tile-sub">${meta.domain}</span>
+              </a>
+              ${opts?.onCopyText
+                ? html`
+                    <button
+                      type="button"
+                      class="ha-link-tile"
+                      @click=${() => opts.onCopyText?.(diagLabel)}
+                    >
+                      <span class="ha-hero-eyebrow">${de ? "Diagnose-Info" : "Diagnostic Info"}</span>
+                      <strong>${diagLabel}</strong>
+                      <span class="ha-link-tile-sub">${de ? "Zum Kopieren tippen" : "Tap to copy for bug reports"}</span>
+                    </button>
+                  `
+                : html`
+                    <div class="ha-link-tile" style="cursor:default">
+                      <span class="ha-hero-eyebrow">${de ? "Lizenz" : "License"}</span>
+                      <strong>${meta.license}</strong>
+                      <span class="ha-link-tile-sub">${diagLabel}</span>
+                    </div>
+                  `}
             </div>
 
             <div class="ha-glass-card">
-              <div class="ha-hero-eyebrow">Credits & Attribution</div>
+              <div class="ha-hero-eyebrow">${de ? "Credits & Danksagung" : "Credits & Attribution"}</div>
               <p style="margin:8px 0 0;font-size:0.86rem;line-height:1.55">
-                Powered by the
-                <a href="https://github.com/FaserF/repo-template" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:none">
+                ${de ? "Basierend auf dem " : "Powered by the "}
+                <a href="https://github.com/FaserF/repo-template" target="_blank" rel="noopener noreferrer" class="ha-about-owner">
                   HA-UI Standard (FaserF/repo-template) ↗
                 </a>
-                — a unified, glassmorphic Home Assistant panel &amp; configuration framework maintained by
-                <a href="https://github.com/FaserF" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:none">@FaserF</a>${meta.codeowners.length ? ` (${meta.codeowners.join(", ")})` : ""}.
+                ${de
+                  ? " — einem einheitlichen, modernen Home-Assistant-Panel- und Konfigurationsframework von "
+                  : " — a unified, glassmorphic Home Assistant panel & configuration framework maintained by "}
+                <a href="https://github.com/FaserF" target="_blank" rel="noopener noreferrer" class="ha-about-owner">@FaserF</a>${meta.codeowners.length ? html` (${renderOwnerLinks(meta.codeowners)})` : ""}.
               </p>
               ${meta.credits.length
                 ? html`
@@ -206,8 +390,10 @@ export function renderAboutView(
             </div>
           `
         : state.subTab === "readme"
-          ? renderReadmeSubView(meta, state, onStateChange)
-          : renderIssuesSubView(meta, state, newIssueUrl, onReloadIssues)}
+          ? renderReadmeSubView(meta, state, onStateChange, de)
+          : renderIssuesSubView(meta, state, newIssueUrl, de, onReloadIssues)}
+
+      ${renderPersistentFooter(de)}
     </div>
   `;
 }
@@ -216,17 +402,24 @@ function renderReadmeSubView(
   meta: HaRepoMeta,
   state: AboutViewState,
   onStateChange: (patch: Partial<AboutViewState>) => void,
+  de: boolean,
 ): TemplateResult {
   if (!meta.readmeSections.length) {
-    return renderEmptyState({ title: "No README found", subtitle: "Add a README.md to the repository root." });
+    return renderEmptyState({
+      title: de ? "Keine README gefunden" : "No README found",
+      subtitle: de ? "Lege eine README.md im Repository-Root an." : "Add a README.md to the repository root.",
+    });
   }
   const active =
     meta.readmeSections.find((s) => s.id === state.readmeSectionId) ?? meta.readmeSections[0];
   return html`
-    <div class="ha-subtabs" aria-label="README chapters">
+    <div class="ha-subtabs" role="tablist" aria-label=${de ? "README-Kapitel" : "README chapters"}>
       ${meta.readmeSections.map(
         (sec) => html`
           <button
+            type="button"
+            role="tab"
+            aria-selected=${sec.id === active.id ? "true" : "false"}
             class="ha-subtab ${sec.id === active.id ? "active" : ""}"
             @click=${() => onStateChange({ readmeSectionId: sec.id })}
           >
@@ -236,7 +429,16 @@ function renderReadmeSubView(
       )}
     </div>
     <div class="ha-glass-card ha-md">
-      <h3 style="margin:0 0 8px;font-size:1.05rem">${active.title}</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h3 style="margin:0;font-size:1.05rem">${active.title}</h3>
+        ${meta.documentation
+          ? html`
+              <a class="ha-ui-btn" style="padding:4px 10px;font-size:0.74rem;min-height:var(--faserf-tap-min,44px)" href=${meta.documentation} target="_blank" rel="noopener noreferrer">
+                GitHub ↗
+              </a>
+            `
+          : nothing}
+      </div>
       ${unsafeHTML(active.html)}
     </div>
   `;
@@ -246,31 +448,40 @@ function renderIssuesSubView(
   meta: HaRepoMeta,
   state: AboutViewState,
   newIssueUrl: string,
+  de: boolean,
   onReload?: () => void,
 ): TemplateResult {
   if (state.issuesLoading) return renderSkeletonRows(4, 52);
   if (state.issuesError) {
     return renderEmptyState({
-      title: "Could not load GitHub issues",
+      title: de ? "GitHub-Issues konnten nicht geladen werden" : "Could not load GitHub issues",
       subtitle: state.issuesError,
-      actionLabel: onReload ? "Retry" : undefined,
+      actionLabel: onReload ? (de ? "Erneut versuchen" : "Retry") : undefined,
       onAction: onReload,
     });
   }
   const issues = state.issues ?? [];
   if (!issues.length) {
     return renderEmptyState({
-      title: "No Open Issues",
-      subtitle: meta.githubRepo ? `Everything looks clean in ${meta.githubRepo}.` : "No GitHub repository linked.",
-      actionLabel: newIssueUrl ? "Open New Issue" : undefined,
+      title: de ? "Keine offenen Issues" : "No Open Issues",
+      subtitle: meta.githubRepo
+        ? de
+          ? `Alles sieht sauber aus in ${meta.githubRepo}.`
+          : `Everything looks clean in ${meta.githubRepo}.`
+        : de
+          ? "Kein GitHub-Repository verknüpft."
+          : "No GitHub repository linked.",
+      actionLabel: newIssueUrl ? (de ? "Neues Issue öffnen" : "Open New Issue") : undefined,
       onAction: newIssueUrl ? () => window.open(newIssueUrl, "_blank", "noopener,noreferrer") : undefined,
     });
   }
   return html`
     <div class="ha-glass-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span class="ha-hero-eyebrow">Open GitHub Issues (${meta.githubRepo})</span>
-        ${onReload ? html`<button class="ha-ui-btn" style="padding:4px 10px;font-size:0.76rem" @click=${onReload}>Refresh</button>` : nothing}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+        <span class="ha-hero-eyebrow">${de ? "Offene GitHub-Issues" : "Open GitHub Issues"} (${meta.githubRepo})</span>
+        ${onReload
+          ? html`<button type="button" class="ha-ui-btn" style="padding:4px 10px;font-size:0.76rem;min-height:var(--faserf-tap-min,44px)" @click=${onReload}>${de ? "Aktualisieren" : "Refresh"}</button>`
+          : nothing}
       </div>
       ${issues.map(
         (issue) => html`
@@ -278,7 +489,7 @@ function renderIssuesSubView(
             <div>
               <strong>#${issue.number} ${issue.title}</strong>
               <div style="font-size:0.76rem;color:var(--muted);margin-top:3px">
-                Opened ${issue.created_at.slice(0, 10)}
+                ${de ? "Erstellt am" : "Opened"} ${issue.created_at.slice(0, 10)}
               </div>
             </div>
             <div style="display:flex;gap:4px;flex-wrap:wrap">

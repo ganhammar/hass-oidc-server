@@ -17,8 +17,10 @@ import {
   haPanelShellStyles,
   haUiPrimitiveStyles,
   haUiTokens,
+  isFlowDirty,
   loadIntegrationOptionsFlow,
   loadIntegrationOverviewData,
+  navigateToHaPath,
   reloadIntegrationConfigEntry,
   renderAboutView,
   renderConfigView,
@@ -27,6 +29,7 @@ import {
   renderToast,
   resolveInitialPanelRoute,
   submitIntegrationOptionsFlow,
+  syncPanelUrl,
 } from "../../shared/ha-ui";
 import { renderCustomView } from "./views/custom-view";
 import { renderHomeView } from "./views/home-view";
@@ -97,6 +100,13 @@ export class HaIntegrationPanel extends LitElement {
   private _openSystem(sub: SystemSubTab = "config", entryId?: string): void {
     this._tab = "system";
     this._sysTab = sub;
+    syncPanelUrl({
+      tab: "system",
+      sysTab: sub,
+      entryId: sub === "config" ? (entryId ?? this._cfg.selectedEntryId ?? this._preferredEntryId) : undefined,
+      aboutSubTab: this._about.subTab,
+      readmeSectionId: this._about.readmeSectionId,
+    });
     if (sub === "config" && this.hass && (!this._cfg.entries || entryId) && !this._cfg.loading) {
       void this._loadConfig(entryId ?? this._preferredEntryId);
     }
@@ -228,29 +238,25 @@ export class HaIntegrationPanel extends LitElement {
                   ? renderConfigView(
                       repoMeta.domain,
                       this._cfg,
-                      (k, v) => (this._cfg = { ...this._cfg, values: { ...this._cfg.values, [k]: v } }),
+                      (k, v) => {
+                        const nextValues = { ...this._cfg.values, [k]: v };
+                        this._cfg = { ...this._cfg, values: nextValues, dirty: isFlowDirty(this._cfg.initialValues, nextValues) };
+                      },
                       () => void this._saveConfig(),
                       (eid) => void this._loadConfig(eid),
                       this,
                       {
                         meta: repoMeta,
                         hass: this.hass,
-                        onToggleInfo: (key) =>
-                          (this._cfg = {
-                            ...this._cfg,
-                            openInfoKeys: { ...this._cfg.openInfoKeys, [key]: !this._cfg.openInfoKeys?.[key] },
-                          }),
-                        onToggleSecret: (key) =>
-                          (this._cfg = {
-                            ...this._cfg,
-                            revealedSecrets: { ...this._cfg.revealedSecrets, [key]: !this._cfg.revealedSecrets?.[key] },
-                          }),
+                        locale: (this.hass as { locale?: { language?: string }; language?: string } | undefined)?.locale?.language?.toLowerCase().startsWith("de") || (this.hass as { language?: string } | undefined)?.language?.toLowerCase().startsWith("de") ? "de" : "en",
+                        onToggleInfo: (key) => (this._cfg = { ...this._cfg, openInfoKeys: { ...this._cfg.openInfoKeys, [key]: !this._cfg.openInfoKeys?.[key] } }),
+                        onToggleSecret: (key) => (this._cfg = { ...this._cfg, revealedSecrets: { ...this._cfg.revealedSecrets, [key]: !this._cfg.revealedSecrets?.[key] } }),
                         onSelectMenu: (nextStepId) => void this._saveConfig({ next_step_id: nextStepId }),
-                        onOpenReadme: (sectionId) => {
-                          this._about = { ...this._about, subTab: "readme", readmeSectionId: sectionId };
-                          this._openSystem("about");
-                        },
+                        onBackStep: () => void this._loadConfig(this._cfg.selectedEntryId ?? this._preferredEntryId),
+                        onOpenReadme: (sectionId) => { this._about = { ...this._about, subTab: "readme", readmeSectionId: sectionId }; this._openSystem("about"); },
                         onReloadEntry: (eid) => void this._reloadEntry(eid),
+                        onNavigateHa: (path) => navigateToHaPath(path),
+                        onCopyDeepLink: (url) => { void navigator.clipboard?.writeText(url); },
                       },
                     )
                   : renderAboutView(
@@ -258,11 +264,18 @@ export class HaIntegrationPanel extends LitElement {
                       this._about,
                       (patch) => {
                         this._about = { ...this._about, ...patch };
+                        syncPanelUrl({ tab: "system", sysTab: "about", aboutSubTab: this._about.subTab, readmeSectionId: this._about.readmeSectionId });
                         if (patch.subTab === "issues" && !this._about.issues && !this._about.issuesLoading) {
                           void this._loadIssues();
                         }
                       },
                       () => void this._loadIssues(),
+                      {
+                        locale: (this.hass as { locale?: { language?: string }; language?: string } | undefined)?.locale?.language?.toLowerCase().startsWith("de") || (this.hass as { language?: string } | undefined)?.language?.toLowerCase().startsWith("de") ? "de" : "en",
+                        onNavigateHa: (path) => navigateToHaPath(path),
+                        onCopyText: (text) => { void navigator.clipboard?.writeText(text); },
+                        onOpenSettings: () => this._openSystem("config"),
+                      },
                     )}
               `}
       </div>
