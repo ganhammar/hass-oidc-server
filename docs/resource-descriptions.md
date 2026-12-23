@@ -20,7 +20,7 @@ Neither project imports the other for this. Without the provider your module is 
 
 Ship a module named `oidc_provider.py` in your integration's folder:
 
-```
+```text
 custom_components/your_integration/
 ├── __init__.py
 ├── manifest.json
