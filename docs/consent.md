@@ -16,7 +16,7 @@ The consent screen asks you to approve or deny the application, in the style of 
 
 - the application, and for one identified by a metadata document, such as Claude, the host that published it, such as `claude.ai`;
 - the site you will be sent to;
-- what the application will see about you: confirmation of who you are, and, as it asks, your name, your email address and your group memberships.
+- what the application will see about you: confirmation of who you are, and, as it asks, your name and username, your email address and your group memberships.
 
 When the site you will be sent to is on your own computer, as with Claude Code, the screen says so: only approve if you started the sign-in yourself. **Deny** sends the application an `access_denied` error.
 

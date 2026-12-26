@@ -461,6 +461,8 @@ async def test_oidc_discovery_endpoint():
     for claim in ("auth_time", "nonce", "at_hash"):
         assert claim in data["claims_supported"]
 
+    assert "preferred_username" in data["claims_supported"]
+
 
 @pytest.mark.asyncio
 async def test_oidc_discovery_with_proxy():

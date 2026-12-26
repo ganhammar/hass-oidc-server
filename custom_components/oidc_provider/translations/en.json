@@ -51,7 +51,7 @@
       "alert": "You're about to give {client} access to your Home Assistant instance.",
       "redirect": "If you continue, you will be sent to {host}. The application will be able to see:",
       "scope_openid": "Confirm who you are",
-      "scope_profile": "Your name",
+      "scope_profile": "Your name and username",
       "scope_email": "Your email address",
       "scope_groups": "Your group memberships",
       "loopback": "This sends you back to an application on your own computer. Only approve if you started this sign-in yourself.",
@@ -80,7 +80,7 @@
       "locked_choice": "These settings are the same as {level}. {reason}",
       "fine_print": "When you approve, you go back to {host}.",
       "fine_print_sees": "{app} will also see your {information}.",
-      "sees_profile": "name",
+      "sees_profile": "name and username",
       "sees_email": "email address",
       "sees_groups": "group memberships",
       "change_later": "You can change what {app} can do, or sign it out, at any time under Connected applications."
