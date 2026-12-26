@@ -754,6 +754,32 @@ def _looks_like_email(value: str) -> bool:
     return bool(local) and "." in domain
 
 
+def _usernames(user: Any) -> list[str]:
+    """The user's usernames in Home Assistant's own login.
+
+    Empty for a user who only signs in another way, such as through a trusted
+    network or a command line script.
+    """
+    return [
+        credential.data["username"]
+        for credential in getattr(user, "credentials", [])
+        if credential.auth_provider_type == "homeassistant" and credential.data.get("username")
+    ]
+
+
+def _profile_claims(user: Any) -> dict:
+    """The profile claims for a user.
+
+    ``preferred_username`` is left out for a user without a username. Their name
+    does not stand in for it: people set their own name, and a client may match
+    accounts on the username.
+    """
+    claims = {"name": user.name}
+    if usernames := _usernames(user):
+        claims["preferred_username"] = usernames[0]
+    return claims
+
+
 def _email_claims(user: Any) -> dict:
     """The email claims for a user, empty when Home Assistant knows no email for them.
 
@@ -762,9 +788,8 @@ def _email_claims(user: Any) -> dict:
     client can then decide for itself. Failing that, a name that looks like one
     goes as unverified, since the person sets their own name.
     """
-    for credential in getattr(user, "credentials", []):
-        username = credential.data.get("username", "")
-        if credential.auth_provider_type == "homeassistant" and _looks_like_email(username):
+    for username in _usernames(user):
+        if _looks_like_email(username):
             return {"email": username}
     if _looks_like_email(user.name or ""):
         return {"email": user.name, "email_verified": False}
@@ -1055,6 +1080,7 @@ class OIDCDiscoveryView(HomeAssistantView):
             "claims_supported": [
                 "sub",
                 "name",
+                "preferred_username",
                 "email",
                 "email_verified",
                 "groups",
@@ -2110,7 +2136,7 @@ class OIDCTokenView(HomeAssistantView):
             user = await hass.auth.async_get_user(user_id)
 
         if user and SCOPE_PROFILE in requested_scopes:
-            payload["name"] = user.name
+            payload.update(_profile_claims(user))
 
         if user and SCOPE_EMAIL in requested_scopes:
             payload.update(_email_claims(user))
@@ -2179,7 +2205,7 @@ class OIDCUserInfoView(HomeAssistantView):
             requested_scopes = token_scope.split() if token_scope else []
 
             if SCOPE_PROFILE in requested_scopes:
-                userinfo["name"] = user.name
+                userinfo.update(_profile_claims(user))
 
             if SCOPE_EMAIL in requested_scopes:
                 userinfo.update(_email_claims(user))

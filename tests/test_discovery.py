@@ -37,6 +37,7 @@ def test_discovery_document_structure():
         "claims_supported": [
             "sub",
             "name",
+            "preferred_username",
             "email",
             "email_verified",
             "groups",
