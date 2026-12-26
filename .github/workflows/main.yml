@@ -77,6 +77,7 @@ jobs:
           - python-version: "3.14"
             ha-version: "2026.10.4"
             ha-test-helper: "0.13.375"
+            extra-deps: "habluetooth==7.1.2"
           - python-version: "3.14"
             ha-version: "2026.4.2"
             ha-test-helper: "0.13.323"
